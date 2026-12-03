@@ -73,9 +73,10 @@
         "title": "Manage RF device",
         "description": "Manage settings and RF codes of this device.",
         "menu_options": {
-          "device_settings": "Device settings",
+          "add_template": "Add a control from a template",
           "add_buttons": "Add buttons (learn several at once)",
-          "add_code": "Add new RF code",
+          "add_code": "Add a custom RF code (advanced)",
+          "device_settings": "Device settings",
           "manage_codes": "Manage RF codes"
         }
       },
@@ -151,7 +152,7 @@
       },
       "slot_learn_failed": {
         "title": "No signal received",
-        "description": "No RF signal was received for **{slot}** ({position}). Check that a receiver is in range.\n\nAvailable RF receivers: {receivers}",
+        "description": "Nothing heard for **{slot}**. Hold the remote closer and try again.\n\nListening on: {receivers}",
         "menu_options": {
           "slot_learn": "Try again",
           "slot_manual": "Enter code manually",
@@ -168,7 +169,7 @@
         }
       },
       "slot_learn_done": {
-        "title": "Select signals",
+        "title": "Advanced: pick signals",
         "description": "Several different signals were received for **{slot}**:\n\n{signals}\n\nThe most frequently received candidates are kept to filter out noise, then displayed in the order in which they were first received. The ×N count shows how often each candidate was received. Signals received often enough to be a real button press are preselected; untick any that do not belong to this button. The displayed order becomes the send order.",
         "data": {
           "signals": "Signals to save"
@@ -233,7 +234,7 @@
       },
       "code_view": {
         "title": "RF code details",
-        "description": "**{code_name}** ({entity_type}) {enabled}\nDescription: {description}\n\n{commands}\n\nSubmit to go back – use “Learn command again” to rework a command."
+        "description": "**{code_name}** ({entity_type}) {enabled}\nDescription: {description}\nTemplate: {template}\n\n{commands}\n\nSubmit to go back – use “Learn command again” to rework a command."
       },
       "code_edit": {
         "title": "Edit RF code",
@@ -292,10 +293,37 @@
       "bulk_done": {
         "title": "Buttons added",
         "description": "Added {saved_count} of {total} buttons: {saved}\n\nSkipped: {skipped}"
+      },
+      "add_template": {
+        "title": "Add from a template",
+        "description": "Pick what your remote controls. Then press each button when asked.",
+        "data": {
+          "template": "Template",
+          "name": "Name"
+        },
+        "data_description": {
+          "name": "Leave empty to use “{device_name}”."
+        }
+      },
+      "template_done": {
+        "title": "All set",
+        "description": "Added: {saved}"
+      },
+      "slot_pick": {
+        "title": "Check the signal",
+        "description": "**{slot}** for “{code_name}” ({position})\n\nSignal strength: **{strength}** ({strength_word})\n\n{note}",
+        "data": {
+          "signal": "Signal",
+          "action": "Next"
+        },
+        "data_description": {
+          "signal": "The best one is selected. Higher is better.",
+          "action": "Test sends the signal now."
+        }
       }
     },
     "progress": {
-      "learn_waiting": "Waiting for RF signal for **{slot}** ({position})…\n\nPress the button on your remote now – ideally several times.\n\nActive receivers: {receivers}"
+      "learn_waiting": "Press **{slot}** on the remote now. Hold it for a second.\n\nListening on: {receivers}"
     },
     "error": {
       "name_required": "Please enter a name.",
@@ -317,7 +345,9 @@
       "manual_variant_required": "Add at least one non-empty command variant and remove any empty entries.",
       "invalid_input_format": "Select a supported RF data format.",
       "invalid_button_names": "Enter at least one button name.",
-      "duplicate_button_names": "Button names must be unique on this device (including existing codes)."
+      "duplicate_button_names": "Button names must be unique on this device (including existing codes).",
+      "template_required": "Pick a template.",
+      "name_taken": "A control with this name already exists."
     },
     "abort": {
       "no_codes": "This device has no RF codes yet."
@@ -423,6 +453,31 @@
           "name": "Command variant",
           "description": "Enter one complete command in the selected format."
         }
+      }
+    },
+    "device_template": {
+      "options": {
+        "on_off_switch": "On-Off switch",
+        "power_toggle_switch": "Switch, one power button",
+        "on_off_light": "On-Off light",
+        "power_toggle_light": "Light, one power button",
+        "on_off_fan": "On-Off fan",
+        "fan_on_off_low_medium_high": "Fan: On, Off, Low, Medium, High",
+        "fan_off_low_medium_high": "Fan: Off, Low, Medium, High",
+        "ceiling_fan_light": "Ceiling fan with light",
+        "cover_open_close_stop": "Blinds or shade: Open, Close, Stop",
+        "push_button": "Push button",
+        "door_window_sensor": "Door or window sensor",
+        "motion_sensor": "Motion sensor",
+        "doorbell": "Doorbell"
+      }
+    },
+    "pick_action": {
+      "options": {
+        "test": "Test it (sends now)",
+        "save": "Save",
+        "again": "Listen again",
+        "advanced": "Advanced view"
       }
     }
   },

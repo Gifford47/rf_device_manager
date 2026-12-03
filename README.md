@@ -37,6 +37,12 @@ generic RF device manager.
   variants. Retained candidates are shown in first-reception order, allowing
   fixed rotating-code remotes to be taught as an ordered sequence, with live
   testing before saving.
+- **Device templates**: pick what the remote controls, like a frequency
+  preset. The wizard then asks for each button in turn ("Press ON now") and
+  creates the right entity. See [Templates](#-templates).
+- **Simple signal check**: after each press you see the best signal with one
+  strength number. Test it, then save. The full signal list is still there
+  under *Advanced view*.
 - **Manual entry**: choose raw timings, **Tasmota/Portisch RfRaw B0/B1**,
   tri-state, binary/rc-switch, or Pronto. Every format supports multiple
   ordered variants in a consistent repeatable list. Binary and tri-state
@@ -237,13 +243,16 @@ remote_receiver:
 1. **Settings → Devices & Services → Add Integration → RF Device Manager**.
 2. **Create a device**: name, description, RF transmitter, frequency,
    repeats.
-3. Open **Configure** on the device → *Add new RF code*.
-4. Choose the entity type and set its type-specific options (e.g. fan speed
-   count).
-5. Per command: **learn** (press the remote button), pick the signal(s),
-   **test**, save — or enter the code manually. For rotating-code remotes,
-   press the button several times while learning (see above).
+3. Open **Configure** on the device → *Add a control from a template*.
+4. Pick a template, e.g. *On-Off switch*. Leave the name empty to use the
+   device name.
+5. Press each button when asked. You get one signal strength number: test
+   it if you like, then save. Weak? Hold the remote closer and listen again.
 6. The entity appears immediately — no restart, no reload.
+
+For anything the templates do not cover, use *Add a custom RF code
+(advanced)*: choose the entity type and its options yourself, then learn or
+enter each command.
 
 **Many buttons at once:** for a multi-button remote, use *Add buttons*
 instead. Paste the button names (one per line, or comma separated), then
@@ -254,6 +263,47 @@ if a press repeats a code that is already stored (wrong button pressed?).
 Codes can be edited, re-learned per command, tested, disabled or deleted at
 any time via *Manage RF codes*. Device base settings are also available via
 **Reconfigure**.
+
+## 🧩 Templates
+
+| Template | Entity | Buttons it asks for |
+|---|---|---|
+| On-Off switch | switch | ON, OFF |
+| Switch, one power button | switch | POWER |
+| On-Off light | light | ON, OFF |
+| Light, one power button | light | POWER |
+| On-Off fan | fan | ON, OFF |
+| Fan: On, Off, Low, Medium, High | fan | ON, OFF, LOW, MEDIUM, HIGH |
+| Fan: Off, Low, Medium, High | fan | OFF, LOW, MEDIUM, HIGH |
+| Ceiling fan with light | fan + light | OFF, LOW, MEDIUM, HIGH, LIGHT |
+| Blinds or shade: Open, Close, Stop | cover | OPEN, CLOSE, STOP (optional) |
+| Push button | button | the button |
+| Door or window sensor | binary sensor | OPEN, CLOSED |
+| Motion sensor | binary sensor | MOTION (clears after 30 s) |
+| Doorbell | binary sensor | the doorbell (clears after 5 s) |
+
+All template entities are optimistic and remember their state across
+restarts. Pressing the real remote updates them too.
+
+Fans remember their last speed. *Turn on* resumes it: with an ON button that
+button is sent, otherwise the last speed button. Named speeds (Low, Medium,
+High) also show up as preset modes.
+
+Plus/minus style buttons (brightness up, volume) are left out on purpose:
+without feedback their state drifts. You can still add them as buttons.
+
+Templates only pre-fill the normal entity types, so a template control is an
+ordinary RF code: edit, re-learn and test it as usual. Older codes show the
+template they match in *View details* (e.g. a switch with ON and OFF shows
+*On-Off switch*).
+
+### Signal strength
+
+The number (0 to 100) shows how cleanly the press was heard: how many
+identical copies arrived, and how little else was heard at the same time. 70
+and up is strong, below 40 is weak. It is only a guide and never changes what
+gets saved or sent. If the button sends changing codes, the picker offers
+*All N* and keeps them in order (see rotating-code remotes above).
 
 ## 🧠 Protocol detection
 

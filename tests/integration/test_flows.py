@@ -155,6 +155,14 @@ async def test_learn_rotating_button_preselects_all_variants(
         result = await _menu(hass, result["flow_id"], "slot_learn")
         result = await _learn(hass, result, _four_presses(frames_per_press))
 
+        # The simple picker preselects "all" for a code-cycling button.
+        assert result["step_id"] == "slot_pick"
+        assert _schema_default(result, "signal") == "all"
+
+        # The advanced view still lists every signal with the same preselection.
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"signal": "all", "action": "advanced"}
+        )
         assert result["step_id"] == "slot_learn_done"
         default = _schema_default(result, "signals")
         assert len(default) == 4, default  # noise is not preselected
@@ -267,23 +275,20 @@ async def _bulk_flow(hass: HomeAssistant, entry) -> None:
         result["flow_id"], {"button_names": "Speed 1, Speed 2"}
     )
     result = await _learn(hass, result, _four_presses(3))
+    assert result["step_id"] == "slot_pick"
+    assert "⚠️" not in result["description_placeholders"]["note"]
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"signals": _schema_default(result, "signals")}
+        result["flow_id"], {"signal": "all", "action": "save"}
     )
-    assert result["step_id"] == "slot_confirm"
-    assert "⚠️" not in result["description_placeholders"]["test_note"]
-    result = await _menu(hass, result["flow_id"], "slot_accept")
 
     # Second button: the user presses "Speed 1" again by mistake - only its
     # third variant. The warning must catch a match against *any* variant.
     result = await _learn(hass, result, [p8_timings(GIOLA_SPEED_1[2])] * 3)
-    if result["step_id"] == "slot_learn_done":
-        result = await hass.config_entries.options.async_configure(
-            result["flow_id"], {"signals": _schema_default(result, "signals")}
-        )
-    assert result["step_id"] == "slot_confirm"
-    assert "Speed 1" in result["description_placeholders"]["test_note"]
-    result = await _menu(hass, result["flow_id"], "slot_accept")
+    assert result["step_id"] == "slot_pick"
+    assert "Speed 1" in result["description_placeholders"]["note"]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"action": "save"}
+    )
     assert result["step_id"] == "bulk_done"
 
 

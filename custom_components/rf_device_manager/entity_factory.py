@@ -133,9 +133,18 @@ class RFCodeEntity(CoordinatorEntity[RFDeviceCoordinator], RestoreEntity):
 
     @property
     def name(self) -> str | None:
-        """Return the code name (live, so store renames apply instantly)."""
+        """Return the code name (live, so store renames apply instantly).
+
+        A code named like its device (the default for template controls)
+        uses the device name alone, so it shows as "Fireplace", not
+        "Fireplace Fireplace".
+        """
         code = self.code
-        return code.name if code else None
+        if code is None:
+            return None
+        if code.name.casefold() == self.rf_device.name.casefold():
+            return None
+        return code.name
 
     @property
     def icon(self) -> str | None:

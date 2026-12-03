@@ -25,6 +25,7 @@ from .const import (
     CONF_HAS_BRIGHTNESS,
     CONF_HAS_DIRECTION,
     CONF_HAS_OFF,
+    CONF_HAS_ON,
     CONF_HAS_OSCILLATE,
     CONF_HAS_STOP,
     CONF_OPTIONS,
@@ -145,7 +146,11 @@ def build_slots(entity_type: str, settings: dict[str, Any]) -> list[SlotSpec]:
 
     if entity_type == ENTITY_TYPE_FAN:
         speed_count = int(settings.get(CONF_SPEED_COUNT, 3))
-        slots = [SlotSpec(SLOT_OFF)]
+        has_on = bool(settings.get(CONF_HAS_ON, False))
+        if not has_on:
+            speed_count = max(1, speed_count)  # something must turn it on
+        slots = [SlotSpec(SLOT_ON)] if has_on else []
+        slots.append(SlotSpec(SLOT_OFF))
         slots.extend(
             SlotSpec(f"{SLOT_SPEED_PREFIX}{index}")
             for index in range(1, speed_count + 1)

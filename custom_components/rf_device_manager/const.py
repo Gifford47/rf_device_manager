@@ -114,6 +114,13 @@ CONF_BRIGHTNESS_STEPS = "brightness_steps"
 CONF_SPEED_COUNT = "speed_count"
 CONF_HAS_OSCILLATE = "has_oscillate"
 CONF_HAS_DIRECTION = "has_direction"
+# Fan with a dedicated "on" button (resumes the fan's own last speed).
+CONF_HAS_ON = "has_on"
+# Optional names for the fan speed steps, e.g. ["Low", "Medium", "High"].
+# When set, the fan also offers them as preset modes.
+CONF_SPEED_NAMES = "speed_names"
+# Template a code was created from (informational, see templates.py).
+CONF_TEMPLATE = "template"
 CONF_OPTIONS = "options"
 CONF_VALUES = "values"
 CONF_UNIT = "unit_of_measurement"

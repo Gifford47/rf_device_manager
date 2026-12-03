@@ -28,6 +28,7 @@ for name, value in {
     "CONF_HAS_BRIGHTNESS": "has_brightness",
     "CONF_HAS_DIRECTION": "has_direction",
     "CONF_HAS_OFF": "has_off",
+    "CONF_HAS_ON": "has_on",
     "CONF_HAS_OSCILLATE": "has_oscillate",
     "CONF_HAS_STOP": "has_stop",
     "CONF_OPTIONS": "options",

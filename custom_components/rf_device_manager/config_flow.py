@@ -11,6 +11,12 @@ duplicate); the options flow provides the full management UI:
   delete
 * bulk button creation: paste a list of button names and learn them back to
   back - one stateless button entity per name
+* device templates: pick a ready-made control ("On-Off switch", "Fan: On,
+  Off, Low, Medium, High", ...) and learn its buttons one by one
+
+Learned signals go through one small picker: the best capture is preselected
+with a plain strength number, it can be test-sent, then saved. The detailed
+multi-signal page stays available as an advanced view.
 """
 
 from __future__ import annotations
@@ -49,7 +55,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
 )
 
-from . import rf_analysis
+from . import rf_analysis, templates
 from .const import (
     CONF_BRIGHTNESS_STEPS,
     CONF_BUTTON_NAMES,
@@ -80,6 +86,7 @@ from .const import (
     CONF_REPEAT,
     CONF_SOURCE_ENTRY,
     CONF_SPEED_COUNT,
+    CONF_TEMPLATE,
     CONF_TRANSMITTER,
     CONF_UNIT,
     CONF_VALUES,
@@ -163,6 +170,29 @@ def _frequency_preset_selector() -> SelectSelector:
             translation_key="frequency_preset",
         )
     )
+
+
+def _template_selector() -> SelectSelector:
+    """Build the device template picker (works like the frequency presets)."""
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[
+                SelectOptionDict(value=key, label=template.label)
+                for key, template in templates.TEMPLATES.items()
+            ],
+            mode=SelectSelectorMode.DROPDOWN,
+            translation_key="device_template",
+        )
+    )
+
+
+# Learned-signal picker: how many candidates to show, and its actions.
+_PICK_MAX_SIGNALS = 3
+_PICK_ALL = "all"
+_PICK_TEST = "test"
+_PICK_SAVE = "save"
+_PICK_AGAIN = "again"
+_PICK_ADVANCED = "advanced"
 
 
 # Conditional field visibility was added in Home Assistant Core 2026.11.
@@ -590,6 +620,19 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
         self._bulk_total = 0
         self._bulk_saved: list[str] = []
         self._bulk_skipped: list[str] = []
+        # Template wizard state: codes still to learn, button names per slot.
+        self._template: templates.DeviceTemplate | None = None
+        self._template_queue: list[tuple[RFCode, dict[str, str]]] = []
+        self._template_prompts: dict[str, str] = {}
+        self._template_saved: list[str] = []
+        # Learned-signal picker state.
+        self._pick_choice: str | None = None
+        self._pick_tested = False
+
+    @property
+    def _template_active(self) -> bool:
+        """Return whether the template wizard is running."""
+        return self._template is not None
 
     @property
     def _bulk_active(self) -> bool:
@@ -635,9 +678,11 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
                 "position": f"{done}/{self._bulk_total}",
                 "receivers": ", ".join(receivers) if receivers else "—",
             }
+        slot = self._current_slot_key()
         return {
             "code_name": self._code.name,
-            "slot": slot_label(self._current_slot_key(), self._language),
+            "slot": self._template_prompts.get(slot)
+            or slot_label(slot, self._language),
             "position": f"{self._slot_index + 1}/{len(self._slots)}",
             "receivers": ", ".join(receivers) if receivers else "—",
         }
@@ -670,7 +715,7 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show the management menu."""
         await async_get_or_create_domain_data(self.hass)
-        menu = ["device_settings", "add_buttons", "add_code"]
+        menu = ["add_template", "add_buttons", "add_code", "device_settings"]
         if self._codes():
             menu.append("manage_codes")
         return self.async_show_menu(step_id="init", menu_options=menu)
@@ -764,6 +809,87 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
             schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="add_code", data_schema=schema, errors=errors
+        )
+
+    # ------------------------------------------------------------------
+    # Template wizard
+    # ------------------------------------------------------------------
+
+    async def async_step_add_template(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick a ready-made control, then learn its buttons one by one."""
+        errors: dict[str, str] = {}
+        device = self._device()
+        if user_input is not None:
+            template = templates.TEMPLATES.get(user_input.get(CONF_TEMPLATE, ""))
+            base_name = (user_input.get(CONF_NAME) or "").strip() or device.name
+            if template is None:
+                errors[CONF_TEMPLATE] = "template_required"
+            else:
+                names = [
+                    base_name if part.name is None else part.name
+                    for part in template.parts
+                ]
+                existing = {code.name.casefold() for code in self._codes().values()}
+                if existing.intersection(name.casefold() for name in names):
+                    errors[CONF_NAME] = "name_taken"
+                else:
+                    self._template = template
+                    self._template_saved = []
+                    self._template_queue = []
+                    for part, name in zip(template.parts, names, strict=True):
+                        settings = templates.part_settings(template, part)
+                        settings[CONF_REPEAT] = device.default_repeat
+                        code = RFCode.create(
+                            device_id=device.id,
+                            name=name,
+                            entity_type=part.entity_type,
+                            settings=settings,
+                        )
+                        self._template_queue.append((code, dict(part.prompts)))
+                    return await self._async_next_template_part()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_TEMPLATE): _template_selector(),
+                vol.Optional(CONF_NAME): TextSelector(),
+            }
+        )
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(
+            step_id="add_template",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"device_name": device.name},
+        )
+
+    async def _async_next_template_part(self) -> ConfigFlowResult:
+        """Start learning the next part of the template, or show the summary."""
+        if not self._template_queue:
+            return await self.async_step_template_done()
+        self._code, self._template_prompts = self._template_queue.pop(0)
+        self._editing_existing = False
+        self._slots = build_slots(self._code.entity_type, self._code.settings)
+        self._slot_index = 0
+        self._reset_slot_state()
+        return await self.async_step_slot_learn()
+
+    async def async_step_template_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Say what was created; the entities already exist at this point."""
+        if user_input is not None:
+            self._template = None
+            self._template_prompts = {}
+            return self._finish()
+        return self.async_show_form(
+            step_id="template_done",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "saved": ", ".join(self._template_saved) or "—",
+            },
         )
 
     # ------------------------------------------------------------------
@@ -1029,21 +1155,35 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Choose how to provide the command for the current slot."""
         assert self._code is not None
-        self._pending = None
-        self._pending_variants = []
-        self._signals = []
-        self._manual_format = None
+        self._reset_slot_state()
         # Refresh the receiver list so the menu (and the learn availability
         # check) reflect the current state of the ESPHome nodes.
         await get_domain_data(self.hass).rf_manager.hub.async_discover()
-        spec = self._slots[self._slot_index]
         menu = ["slot_learn", "slot_manual"]
-        if not spec.required or spec.key in self._code.commands or self._bulk_active:
+        if self._can_skip_slot():
             menu.append("slot_skip")
         return self.async_show_menu(
             step_id="slot_menu",
             menu_options=menu,
             description_placeholders=self._slot_placeholders(),
+        )
+
+    def _reset_slot_state(self) -> None:
+        """Forget everything captured or entered for the current slot."""
+        self._pending = None
+        self._pending_variants = []
+        self._signals = []
+        self._manual_format = None
+        self._pick_choice = None
+        self._pick_tested = False
+        self._test_note = ""
+
+    def _can_skip_slot(self) -> bool:
+        """Return whether the current slot may be left out."""
+        assert self._code is not None
+        spec = self._slots[self._slot_index]
+        return (
+            not spec.required or spec.key in self._code.commands or self._bulk_active
         )
 
     async def async_step_slot_learn(
@@ -1082,18 +1222,17 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
 
         if not self._signals:
             return self.async_show_progress_done(next_step_id="slot_learn_failed")
-        return self.async_show_progress_done(next_step_id="slot_learn_done")
+        return self.async_show_progress_done(next_step_id="slot_pick")
 
     async def async_step_slot_learn_failed(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Nothing was received: offer retry, manual entry or skip."""
         assert self._code is not None
-        spec = self._slots[self._slot_index]
         menu = ["slot_learn", "slot_manual"]
         # Same rule as slot_menu: an already configured slot (re-learning)
         # can be skipped, keeping its current command.
-        if not spec.required or spec.key in self._code.commands or self._bulk_active:
+        if self._can_skip_slot():
             menu.append("slot_skip")
         return self.async_show_menu(
             step_id="slot_learn_failed",
@@ -1111,9 +1250,8 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
         fixing the ESPHome node), enter the code manually, or skip.
         """
         assert self._code is not None
-        spec = self._slots[self._slot_index]
         menu = ["slot_learn", "slot_manual"]
-        if not spec.required or spec.key in self._code.commands or self._bulk_active:
+        if self._can_skip_slot():
             menu.append("slot_skip")
         return self.async_show_menu(
             step_id="slot_no_receiver",
@@ -1121,10 +1259,166 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
             description_placeholders=self._slot_placeholders(),
         )
 
+    def _pick_candidates(self) -> list[tuple[int, int]]:
+        """Return ``(signal index, strength)`` of the best captures, best first."""
+        total = sum(rf_analysis.signal_copies(signal.analysis) for signal in self._signals)
+        scored = [
+            (index, rf_analysis.signal_strength(signal.analysis, total))
+            for index, signal in enumerate(self._signals)
+        ]
+        scored.sort(key=lambda item: (-item[1], item[0]))
+        return scored[:_PICK_MAX_SIGNALS]
+
+    def _pick_rotating_indices(self) -> list[int]:
+        """Return the captures to save together for a code-cycling button."""
+        indices = rf_analysis.preselected_signal_indices(
+            [signal.analysis for signal in self._signals]
+        )
+        return indices if len(indices) > 1 else []
+
+    def _pick_variants(self, choice: str) -> list[RFCommandData]:
+        """Turn a picker choice into the command variants to save or test."""
+        if choice == _PICK_ALL:
+            indices = self._pick_rotating_indices()
+        else:
+            indices = [int(choice)]
+        return [self._async_build_pending(self._signals[index]) for index in indices]
+
+    async def async_step_slot_pick(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Pick the learned signal: best one preselected, test it, save it."""
+        assert self._code is not None
+        german = self._language.lower().startswith("de")
+        candidates = self._pick_candidates()
+        rotating = self._pick_rotating_indices()
+        valid = {str(index) for index, _ in candidates}
+        if rotating:
+            valid.add(_PICK_ALL)
+        if self._pick_choice not in valid:
+            self._pick_choice = _PICK_ALL if rotating else str(candidates[0][0])
+
+        if user_input is not None:
+            choice = str(user_input.get("signal") or self._pick_choice)
+            if choice not in valid:
+                choice = self._pick_choice
+            self._pick_choice = choice
+            action = user_input.get("action", _PICK_SAVE)
+            if action == _PICK_AGAIN:
+                self._reset_slot_state()
+                return await self.async_step_slot_learn()
+            if action == _PICK_ADVANCED:
+                return await self.async_step_slot_learn_done()
+            self._pending_variants = self._pick_variants(choice)
+            self._pending = self._pending_variants[0]
+            if action == _PICK_TEST:
+                await self._async_send_pending_test()
+                self._pick_tested = True
+            else:
+                return await self.async_step_slot_accept()
+
+        strengths = dict(candidates)
+        options: list[SelectOptionDict] = []
+        if rotating:
+            options.append(
+                SelectOptionDict(
+                    value=_PICK_ALL,
+                    label=(
+                        f"Alle {len(rotating)} (Taste wechselt den Code)"
+                        if german
+                        else f"All {len(rotating)} (this button changes its code)"
+                    ),
+                )
+            )
+        for number, (index, strength) in enumerate(candidates, start=1):
+            word = rf_analysis.strength_word(strength, self._language)
+            options.append(
+                SelectOptionDict(
+                    value=str(index),
+                    label=f"Signal {number}: {strength} ({word})",
+                )
+            )
+
+        best = candidates[0][1]
+        if self._pick_choice != _PICK_ALL:
+            best = strengths.get(int(self._pick_choice), best)
+        weak = best < rf_analysis.STRENGTH_WEAK
+        default_action = (
+            _PICK_SAVE if self._pick_tested else _PICK_AGAIN if weak else _PICK_TEST
+        )
+        actions = [_PICK_TEST, _PICK_SAVE, _PICK_AGAIN, _PICK_ADVANCED]
+
+        notes: list[str] = []
+        if weak:
+            notes.append(
+                "Schwaches Signal. Fernbedienung näher halten und erneut versuchen."
+                if german
+                else "Weak signal. Hold the remote closer and listen again."
+            )
+        if self._test_note:
+            notes.append(self._test_note)
+        elif self._pending_variants:
+            notes.append(self._duplicate_warning(self._pending_variants))
+        else:
+            notes.append(self._duplicate_warning(self._pick_variants(self._pick_choice)))
+        self._test_note = ""
+
+        fields: dict[Any, Any] = {}
+        if len(options) > 1:
+            fields[vol.Required("signal", default=self._pick_choice)] = SelectSelector(
+                SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
+            )
+        fields[vol.Required("action", default=default_action)] = SelectSelector(
+            SelectSelectorConfig(
+                options=actions,
+                mode=SelectSelectorMode.LIST,
+                translation_key="pick_action",
+            )
+        )
+        return self.async_show_form(
+            step_id="slot_pick",
+            data_schema=vol.Schema(fields),
+            description_placeholders={
+                **self._slot_placeholders(),
+                "strength": str(best),
+                "strength_word": rf_analysis.strength_word(best, self._language),
+                "note": "\n\n".join(note for note in notes if note),
+            },
+        )
+
+    async def _async_send_pending_test(self) -> None:
+        """Send the first pending variant once, like a later real send."""
+        assert self._pending is not None
+        assert self._code is not None
+        device = self._device()
+        rf_manager = get_domain_data(self.hass).rf_manager
+        german = self._language.lower().startswith("de")
+        log_context = (
+            f"RF code {self._code.name!r}, slot {self._current_slot_key()}, "
+            f"variant 1/{len(self._pending_variants) or 1}, "
+            f"fingerprint {self._pending.fingerprint or 'n/a'} (learn test)"
+        )
+        try:
+            await rf_manager.async_send(
+                self._pending, device.transmitter, log_context=log_context
+            )
+        except Exception as err:  # noqa: BLE001 - shown inline, flow continues
+            self._test_note = (
+                f"❌ Senden fehlgeschlagen: {err}"
+                if german
+                else f"❌ Could not send: {err}"
+            )
+        else:
+            self._test_note = (
+                "✅ Gesendet. Hat das Gerät reagiert? Dann speichern."
+                if german
+                else "✅ Sent. Did the device react? Then save."
+            )
+
     async def async_step_slot_learn_done(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Let the user select one or more captured signals as command variants."""
+        """Advanced view: select one or more captured signals as command variants."""
         errors: dict[str, str] = {}
 
         # A single distinct capture needs no selection page.
@@ -1539,7 +1833,17 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
         """Move to the next slot or finish the wizard."""
         self._slot_index += 1
         if self._slot_index < len(self._slots):
+            if self._template_active:
+                # Template controls listen right away: "Press OFF now".
+                self._reset_slot_state()
+                return await self.async_step_slot_learn()
             return await self.async_step_slot_menu()
+        if self._template_active:
+            assert self._code is not None
+            if self._code.commands:
+                get_domain_data(self.hass).device_manager.async_add_code(self._code)
+                self._template_saved.append(self._code.name)
+            return await self._async_next_template_part()
         if self._editing_existing:
             assert self._code is not None
             get_domain_data(self.hass).device_manager.async_update_code(self._code)
@@ -1720,9 +2024,18 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
                 "entity_type": code.entity_type,
                 "enabled": "✅" if code.enabled else "⏸",
                 "description": code.description or ("—"),
+                "template": self._template_label(code),
                 "commands": body,
             },
         )
+
+    @staticmethod
+    def _template_label(code: RFCode) -> str:
+        """Return the template a code matches, for display."""
+        key = templates.infer_template(
+            code.entity_type, code.settings, set(code.commands)
+        )
+        return templates.TEMPLATES[key].label if key else "—"
 
     async def async_step_code_edit(
         self, user_input: dict[str, Any] | None = None
