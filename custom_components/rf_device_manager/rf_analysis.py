@@ -337,6 +337,52 @@ def preselected_signal_indices(analyses: list[dict[str, Any]]) -> list[int]:
 
 
 # ---------------------------------------------------------------------------
+# Signal strength (one plain number for the learn picker)
+# ---------------------------------------------------------------------------
+
+# A real button press repeats its frame many times. This many clean copies
+# within one learn window count as a full-strength reception.
+_STRENGTH_FULL_COPIES = 6
+STRENGTH_GOOD = 70
+STRENGTH_WEAK = 40
+
+
+def signal_copies(analysis: dict[str, Any]) -> int:
+    """Return how many copies of a learned candidate were heard."""
+    return max(1, int(analysis.get("times_seen", 1) or 1)) * max(
+        1, int(analysis.get("frame_count", 1) or 1)
+    )
+
+
+def signal_strength(analysis: dict[str, Any], total_copies: int) -> int:
+    """Return a 0-100 score for how cleanly a learned candidate was heard.
+
+    The receivers report no RSSI per capture, so the score is built from what
+    the learn session does know: how often the same code was received
+    (repetition) and how much of everything heard was this code (one-off
+    noise and neighbouring remotes lower it). It is only a display value and
+    never changes what gets stored or sent.
+    """
+    # Receivers that pack a whole press into one capture deliver several
+    # frames at once; each frame is a copy too.
+    copies = signal_copies(analysis)
+    total = max(copies, int(total_copies or 0))
+    repetition = min(1.0, copies / _STRENGTH_FULL_COPIES)
+    share = copies / total
+    return max(1, min(100, round(100 * repetition * (0.6 + 0.4 * share))))
+
+
+def strength_word(score: int, language: str = "en") -> str:
+    """Return a one-word rating for a :func:`signal_strength` score."""
+    german = language.lower().startswith("de")
+    if score >= STRENGTH_GOOD:
+        return "stark" if german else "strong"
+    if score >= STRENGTH_WEAK:
+        return "okay"
+    return "schwach" if german else "weak"
+
+
+# ---------------------------------------------------------------------------
 # Frame handling
 # ---------------------------------------------------------------------------
 

@@ -5,6 +5,25 @@ All notable changes to RF Device Manager. Versions follow the `version` in
 
 ## Unreleased
 
+### Added
+
+- **Device templates**: *Add a control from a template* offers ready-made
+  controls (On-Off switch, On-Off light, On-Off fan, Fan: On, Off, Low,
+  Medium, High, ceiling fan with light, blinds, door sensor, motion sensor,
+  doorbell, ...). The wizard listens for each button in turn and creates the
+  right entity. Existing types and codes are unchanged.
+- **Simple signal check** after learning: the best capture is preselected
+  with one strength number, *Test it* sends it, *Save* stores it. The old
+  multi-signal page is still available as *Advanced view*.
+- **Fans**: optional dedicated *On* command (`has_on`), speed count 0 for
+  on/off-only fans, named speeds as preset modes (`speed_names`), and the
+  last speed is remembered across restarts, so *turn on* resumes it.
+
+### Changed
+
+- A code named exactly like its device now shows as the device name alone
+  ("Fireplace" instead of "Fireplace Fireplace"). Entity IDs do not change.
+
 ### Fixed
 
 - **Toggle-only power buttons** (switch/light with an *On* but no *Off*

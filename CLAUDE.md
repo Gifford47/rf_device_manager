@@ -79,7 +79,7 @@ model, [README.md](README.md) for user-facing docs and
   key. `redecode()` refreshes fingerprint + decode keys from `data`.
 - **Command slots** come from `models.build_slots(entity_type, settings)`,
   e.g. switch → `on`/`off`; cover → `open`/`close`/`stop`; fan →
-  `off`/`speed_1..n`/`oscillate`/direction; select → `option:<name>`;
+  (`on` if `has_on`)/`off`/`speed_1..n`/`oscillate`/direction; select → `option:<name>`;
   number/sensor → `value:<v>`; button → `press`. **Slot keys are the contract**
   between the learn wizard, the platforms and the matcher — never rename one
   without a storage migration.
@@ -87,6 +87,11 @@ model, [README.md](README.md) for user-facing docs and
   variants in their first-received order. Re-learning a slot replaces the
   whole list. Sends rotate through the list per (code, slot); every variant is
   registered for receive matching.
+
+- **Templates** (`templates.py`, pure Python) only pre-fill `entity_type`
+  and type settings for one or more codes, plus a button prompt per slot.
+  They add no new slot keys and no storage change; `settings.template` is
+  informational.
 
 ### Storage (storage.py)
 
