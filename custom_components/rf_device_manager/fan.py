@@ -25,7 +25,7 @@ from homeassistant.util.percentage import (
     percentage_to_ordered_list_item,
 )
 
-from .const import ENTITY_TYPE_FAN
+from .const import CONF_REMEMBER_SPEED, ENTITY_TYPE_FAN
 from .coordinator import RFDeviceCoordinator, RFDeviceManagerConfigEntry
 from .entity_factory import RFCodeEntity, async_setup_code_platform
 from .models import (
@@ -61,6 +61,7 @@ class RFFan(RFCodeEntity, FanEntity):
         """Initialize the fan and derive features from configured slots."""
         super().__init__(coordinator, code)
         self._speed_slots = self._ordered_speed_slots(code)
+        self._last_percentage = 100
 
         features = FanEntityFeature.TURN_ON | FanEntityFeature.TURN_OFF
         if self._speed_slots:
@@ -95,6 +96,8 @@ class RFFan(RFCodeEntity, FanEntity):
             return
         if (percentage := last_state.attributes.get(ATTR_PERCENTAGE)) is not None:
             self._attr_percentage = percentage
+            if percentage > 0:
+                self._last_percentage = percentage
         if (oscillating := last_state.attributes.get(ATTR_OSCILLATING)) is not None:
             self._attr_oscillating = oscillating
         if direction := last_state.attributes.get("direction"):
@@ -111,6 +114,8 @@ class RFFan(RFCodeEntity, FanEntity):
             self._attr_percentage = ordered_list_item_to_percentage(
                 self._speed_slots, slot
             )
+            if self._attr_percentage > 0:
+                self._last_percentage = self._attr_percentage
             self.async_write_ha_state()
             await self._async_send_slot(slot)
 
@@ -122,7 +127,10 @@ class RFFan(RFCodeEntity, FanEntity):
     ) -> None:
         """Turn the fan on at the requested (or last known) speed."""
         if percentage is None:
-            percentage = self._attr_percentage or 100
+            if self.code and self.code.settings.get(CONF_REMEMBER_SPEED, False):
+                percentage = self._attr_percentage or self._last_percentage
+            else:
+                percentage = self._attr_percentage or 100
         await self.async_set_percentage(percentage)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
@@ -159,6 +167,8 @@ class RFFan(RFCodeEntity, FanEntity):
             self._attr_percentage = ordered_list_item_to_percentage(
                 self._speed_slots, slot
             )
+            if self._attr_percentage > 0:
+                self._last_percentage = self._attr_percentage
         elif slot == SLOT_OSCILLATE:
             self._attr_oscillating = not bool(self._attr_oscillating)
         elif slot == SLOT_DIRECTION_FORWARD:

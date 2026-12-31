@@ -55,6 +55,7 @@ from .const import (
     ROTATION_SAVE_DELAY,
     ROTATION_STORAGE_KEY,
     ROTATION_STORAGE_VERSION,
+    SHARED_TX_LOCKS_KEY,
 )
 from .models import CapturedSignal, RFCommandData
 
@@ -95,6 +96,21 @@ class _StoredCommand(RadioFrequencyCommand):
     def get_raw_timings(self) -> list[int]:
         """Return the signed alternating microsecond timings."""
         return self._timings
+
+
+def _get_tx_lock(hass: HomeAssistant, transmitter: str) -> asyncio.Lock:
+    """Return a shared lock per physical transceiver device or entity id."""
+    locks: dict[str, asyncio.Lock] = hass.data.setdefault(SHARED_TX_LOCKS_KEY, {})
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get(transmitter)
+    lock_key = (
+        entry.device_id if entry is not None and entry.device_id else transmitter
+    )
+    lock = locks.get(lock_key)
+    if lock is None:
+        lock = asyncio.Lock()
+        locks[lock_key] = lock
+    return lock
 
 
 @dataclass(slots=True)
@@ -1100,15 +1116,14 @@ class RFManager:
     ) -> None:
         """Send a stored command through a ``radio_frequency`` transmitter.
 
+        Supports both single-step commands (default) and multi-step sequences
+        serialized under a shared per-transceiver lock so concurrent sends on
+        the same physical radio cannot interleave.
+
         Raises:
             HomeAssistantError: If the command holds no timings, the
                 transmitter is missing/unavailable or transmission fails.
         """
-        timings = rf_analysis.normalize(command.data)
-        if not timings:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="empty_command"
-            )
         # Note: a transmitter that has never sent reports "unknown" - that is
         # a valid, ready state; only "unavailable" (or a missing entity)
         # blocks sending.
@@ -1119,38 +1134,111 @@ class RFManager:
                 translation_key="transmitter_unavailable",
                 translation_placeholders={"transmitter": transmitter},
             )
-        # Send the captured timings exactly as received (only normalized:
-        # sign convention, glitch removal, idle trim). Real remotes and
-        # tools like Tasmota's RfRaw simply replay the raw waveform and let
-        # the transmitter repeat it a handful of times. ``repeat`` counts
-        # *extra* transmissions, so 0 sends exactly once; new devices and
-        # codes default to DEFAULT_REPEAT (7).
-        effective_repeat = repeat if repeat is not None else command.repeat
-        if effective_repeat is None or effective_repeat < 0:
-            effective_repeat = DEFAULT_REPEAT
-        rf_command = _StoredCommand(
-            frequency=frequency or command.frequency,
-            timings=timings,
-            repeat_count=effective_repeat,
-        )
-        if log_context:
-            _LOGGER.debug(
-                "Sending RF command for %s: %d pulses at %d Hz via %s (repeat=%d)",
-                log_context,
-                len(timings),
-                rf_command.frequency,
-                transmitter,
-                rf_command.repeat_count,
+
+        async with _get_tx_lock(self._hass, transmitter):
+            if command.steps:
+                prepared_steps: list[tuple[Any, list[int]]] = []
+                for step in command.steps:
+                    step_timings = (
+                        list(step.data)
+                        if step.preserve_raw
+                        else rf_analysis.normalize(step.data)
+                    )
+                    if not step_timings:
+                        raise HomeAssistantError(
+                            translation_domain=DOMAIN, translation_key="empty_command"
+                        )
+                    prepared_steps.append((step, step_timings))
+
+                total_steps = len(prepared_steps)
+                for index, (step, step_timings) in enumerate(
+                    prepared_steps, start=1
+                ):
+                    step_repeat = repeat if repeat is not None else step.repeat
+                    if step_repeat is None or step_repeat < 0:
+                        step_repeat = 0
+                    rf_command = _StoredCommand(
+                        frequency=frequency or command.frequency,
+                        timings=step_timings,
+                        repeat_count=step_repeat,
+                    )
+                    if log_context:
+                        _LOGGER.debug(
+                            "Sending RF step %d/%d for %s: %d pulses at %d Hz via %s "
+                            "(repeat=%d, delay_after=%dms)",
+                            index,
+                            total_steps,
+                            log_context,
+                            len(step_timings),
+                            rf_command.frequency,
+                            transmitter,
+                            rf_command.repeat_count,
+                            step.delay_after_ms,
+                        )
+                    else:
+                        _LOGGER.debug(
+                            "Sending RF step %d/%d: %d pulses at %d Hz via %s "
+                            "(repeat=%d, delay_after=%dms)",
+                            index,
+                            total_steps,
+                            len(step_timings),
+                            rf_command.frequency,
+                            transmitter,
+                            rf_command.repeat_count,
+                            step.delay_after_ms,
+                        )
+                    await rf_async_send_command(self._hass, transmitter, rf_command)
+                    air_time_s = (
+                        sum(abs(t) for t in step_timings)
+                        * (1 + step_repeat)
+                        / 1_000_000.0
+                    )
+                    wait_s = air_time_s + (max(0, step.delay_after_ms) / 1000.0)
+                    if wait_s > 0:
+                        await asyncio.sleep(wait_s)
+                return
+
+            timings = (
+                list(command.data)
+                if command.preserve_raw
+                else rf_analysis.normalize(command.data)
             )
-        else:
-            _LOGGER.debug(
-                "Sending %d pulses at %d Hz via %s (repeat=%d)",
-                len(timings),
-                rf_command.frequency,
-                transmitter,
-                rf_command.repeat_count,
+            if not timings:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="empty_command"
+                )
+            # Send the captured timings exactly as received (only normalized:
+            # sign convention, glitch removal, idle trim — unless preserve_raw).
+            # Real remotes and tools like Tasmota's RfRaw simply replay the raw
+            # waveform and let the transmitter repeat it a handful of times.
+            # ``repeat`` counts *extra* transmissions, so 0 sends exactly once;
+            # new devices and codes default to DEFAULT_REPEAT (7).
+            effective_repeat = repeat if repeat is not None else command.repeat
+            if effective_repeat is None or effective_repeat < 0:
+                effective_repeat = DEFAULT_REPEAT
+            rf_command = _StoredCommand(
+                frequency=frequency or command.frequency,
+                timings=timings,
+                repeat_count=effective_repeat,
             )
-        await rf_async_send_command(self._hass, transmitter, rf_command)
+            if log_context:
+                _LOGGER.debug(
+                    "Sending RF command for %s: %d pulses at %d Hz via %s (repeat=%d)",
+                    log_context,
+                    len(timings),
+                    rf_command.frequency,
+                    transmitter,
+                    rf_command.repeat_count,
+                )
+            else:
+                _LOGGER.debug(
+                    "Sending %d pulses at %d Hz via %s (repeat=%d)",
+                    len(timings),
+                    rf_command.frequency,
+                    transmitter,
+                    rf_command.repeat_count,
+                )
+            await rf_async_send_command(self._hass, transmitter, rf_command)
 
     # ------------------------------------------------------------------
     # Command-variant rotation

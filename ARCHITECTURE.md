@@ -1,42 +1,48 @@
-# RF Device Manager — Gesamtarchitektur
+# RF Device Manager — Architecture Overview
 
-Custom Integration `rf_device_manager` für Home Assistant ≥ 2026.5.
-Vollständige RF-Geräteverwaltung (erstellen, anlernen, empfangen, bearbeiten, senden)
-ausschließlich über die Web-UI — keine YAML- oder Python-Konfiguration.
+Custom integration `rf_device_manager` for Home Assistant ≥ 2026.5.
+Complete RF device management (create, learn, receive, edit, transmit)
+exclusively through the web UI — no YAML or Python configuration required.
 
-## 1. Technische Basis (verifiziert gegen HA-Core, Stand 2026-07)
+## 1. Technical Foundation (verified against HA Core, 2026-07)
 
-### Senden — offizielle `radio_frequency`-Plattform (neu in HA 2026.5)
+### Sending — official `radio_frequency` platform (new in HA 2026.5)
 
 ```
 homeassistant.components.radio_frequency
-├─ RadioFrequencyTransmitterEntity        # Basisklasse für Sender (z. B. ESPHome ir_rf_proxy)
+├─ RadioFrequencyTransmitterEntity        # Base class for transmitters (e.g. ESPHome ir_rf_proxy)
 ├─ async_get_transmitters(hass, frequency, modulation) -> list[entity_id]
-└─ async_send_command(hass, entity_id_or_uuid, command)   # validiert Frequenz + Modulation
+└─ async_send_command(hass, entity_id_or_uuid, command)   # validates frequency + modulation
 ```
 
-Commands sind `rf_protocols.RadioFrequencyCommand`-Instanzen mit den Attributen
-`frequency` (Hz), `modulation` (`ModulationType.OOK`), `repeat_count` (zusätzliche
-Wiederholungen), `symbol_rate`, `output_power` und der Methode
-`get_raw_timings() -> list[int]` (signierte, alternierende Mikrosekunden:
-positiv = Mark, negativ = Space). Wie die Referenz-Integration `rf_fan` subclassen
-wir defensiv und überspringen `super().__init__`, um gegen Konstruktor-Änderungen
-zwischen `rf-protocols`-Releases (2.x → 4.x) immun zu sein.
+Commands are `rf_protocols.RadioFrequencyCommand` instances exposing
+`frequency` (Hz), `modulation` (`ModulationType.OOK`), `repeat_count` (extra
+repetitions), `symbol_rate`, `output_power`, and `get_raw_timings() -> list[int]`
+(signed, alternating microseconds: positive = mark, negative = space). Following
+the reference integration `rf_fan`, we subclass defensively and skip
+`super().__init__` to stay resilient to constructor changes across
+`rf-protocols` releases (2.x → 4.x).
 
-ESPHome-Sender entstehen aus dem ESPHome-`ir_rf_proxy` (`radio_frequency:`-Plattform
-mit `remote_transmitter_id`, CC1101/SX127x-Hardware) und erscheinen in HA als
-`radio_frequency.*`-Entities (Transmitter-Capability).
+ESPHome transmitters are exposed by the ESPHome `ir_rf_proxy` (`radio_frequency:`
+platform with `remote_transmitter_id`, CC1101/SX127x hardware) and appear in HA
+as `radio_frequency.*` entities (transmitter capability).
 
-### Empfangen / Anlernen — ESPHome native API
+For hardware supporting multiple modulations (such as ASK/OOK fans alongside
+2-FSK 25 kHz lights), see the reusable package in
+[`esphome/cc1101-rf-proxy.yaml`](esphome/cc1101-rf-proxy.yaml) and the node
+example in [`esphome/cc1101-control.example.yaml`](esphome/cc1101-control.example.yaml).
 
-HA-Core besitzt (Stand 2026.7) **keine** RF-Receiver-Entities — nur IR-Receiver.
-Der Empfangspfad läuft über die ESPHome-Integration:
+### Receiving / learning — ESPHome native API
+
+Home Assistant Core does not (as of 2026.7) expose RF *receiver* entities —
+only IR receivers. The receive path therefore uses the ESPHome integration
+directly:
 
 ```
 esphome ConfigEntry (state LOADED)
 └─ entry.runtime_data: RuntimeEntryData
    ├─ client: aioesphomeapi.APIClient
-   │   └─ subscribe_infrared_rf_receive(cb) -> unsub     # geteilt für IR + RF
+   │   └─ subscribe_infrared_rf_receive(cb) -> unsub     # shared for IR + RF
    │        cb(InfraredRFReceiveEvent(device_id, key, timings))
    ├─ available: bool
    └─ info: dict[type[EntityInfo], dict[key, EntityInfo]]
@@ -44,30 +50,31 @@ esphome ConfigEntry (state LOADED)
              RadioFrequencyCapability.TRANSMITTER | RECEIVER
 ```
 
-Der `ReceiverHub` dieser Integration abonniert genau wie Core-`esphome/infrared.py`
-den Client-Stream und filtert Events auf Keys von `RadioFrequencyInfo`-Einträgen mit
-`RECEIVER`-Capability. Alle aioesphomeapi-Importe sind defensiv (ESPHome ist nur
-`after_dependency`). Zusätzlicher Fallback: HA-Bus-Event `esphome.rf_code_received`
-(`data.timings`), das Nutzer per ESPHome-YAML (`remote_receiver.on_raw` →
-`homeassistant.event`) feuern können.
+The integration's `ReceiverHub` subscribes to the client stream exactly like
+Core's `esphome/infrared.py` and filters events to keys belonging to
+`RadioFrequencyInfo` entries with the `RECEIVER` capability. All
+`aioesphomeapi` imports are guarded (ESPHome is only an `after_dependency`).
+Fallback source: the HA bus event `esphome.rf_code_received` (`data.timings`),
+which users can emit from ESPHome YAML (`remote_receiver.on_raw` →
+`homeassistant.event`).
 
-## 2. Datenmodell (Storage API, `.storage/rf_device_manager`)
+## 2. Data Model (Storage API, `.storage/rf_device_manager`)
 
-Ein **Config Entry pro RF-Gerät** (natives Umbenennen/Deaktivieren/Löschen über die
-HA-UI), Geräte-Identität in `entry.data`, veränderliche Einstellungen in
-`entry.options`. RF-Codes (potenziell große Timing-Arrays) liegen im zentralen
-`Store` (helpers.storage), synchronisiert über `async_remove_entry`.
+One **Config Entry per RF device** (native rename, disable, and delete in the
+HA UI). Device identity is stored in `entry.data`, mutable settings live in
+`entry.options`. RF codes (potentially large timing arrays) are stored in the
+central `Store` (`helpers.storage`), synchronized via `async_remove_entry`.
 
 ```jsonc
-// Store-Wurzel (Schema 1.3): { "devices": {...}, "codes": {...}, "decoder_revision": 2 }
+// Store root (schema 1.3): { "devices": {...}, "codes": {...}, "decoder_revision": 2 }
 
-// Gerät (entry.data + entry.options, gespiegelt im Store)
-{ "id": "uuid", "name": "Garagentor", "transmitter": "radio_frequency.esp_garage_rf",
+// Device (entry.data + entry.options, mirrored into the store)
+{ "id": "uuid", "name": "Garage door", "transmitter": "radio_frequency.esp_garage_rf",
   "settings": { "frequency": 433920000, "default_repeat": 7, "description": "...",
                 "rotation_reset_on_other": false } }
 
-// Code (Store) — 1 Code == 1 Entity, mit 1..n Befehls-Slots
-{ "id": "uuid", "device_id": "uuid", "name": "Tor", "entity_type": "cover",
+// Code (store) — 1 code == 1 entity, with 1..n command slots
+{ "id": "uuid", "device_id": "uuid", "name": "Gate", "entity_type": "cover",
   "rf_data": { "commands": {
       "open":  [{ "protocol": "raw", "frequency": 433920000, "pulse_length": 350,
                   "data": [350, -1050, ...], "repeat": 7, "code": null,
@@ -76,138 +83,157 @@ HA-UI), Geräte-Identität in `entry.data`, veränderliche Einstellungen in
   "settings": { "device_class": "garage", "icon": null, "enabled": true } }
 ```
 
-Alle Eingabeformate (Raw-Timings, Tasmota B0/B1, Tri-State, Binär+Protokoll,
-Pronto) werden beim Speichern nach Raw-Timings normalisiert (`data`); das
-Ursprungsformat bleibt zur Anzeige/Bearbeitung erhalten (`protocol`, `code`,
-`pulse_length`). Manuell eingegebene Varianten werden als geordnete Liste
-gespeichert. Ab Core 2026.11 zeigt ein Format-Dropdown den jeweils passenden
-Editor und die benötigten Kodierungseinstellungen auf einer Seite; ältere
-unterstützte Core-Versionen verwenden dafür einen kompatiblen zweistufigen Ablauf.
-Alle Formate nutzen eine wiederholbare `ObjectSelector`-Liste mit derselben
-Überschrift und Hinzufügen-Aktion. Binär-/Tri-State-Werte bleiben einzeilig;
-Raw-/B0/B1-/Pronto-Eingaben verwenden mehrzeilige Editoren.
+All input formats (raw timings, Tasmota B0/B1, tri-state, binary + protocol,
+Pronto) are normalized to raw timings (`data`) when stored; the original format
+is retained for display and editing (`protocol`, `code`, `pulse_length`).
+Manually entered variants are kept as an ordered list. On Core ≥ 2026.11, a
+format dropdown shows only the matching editor and encoding settings on a
+single page; older supported Core releases use a compatible two-step flow.
+Every format uses a repeatable `ObjectSelector` list with the same heading and
+add action. Binary and tri-state inputs stay single-line; raw, B0/B1, and Pronto
+inputs use multiline editors.
 
-**Schema-Versionen / Migrationen** (`storage.py`, je Schritt genau eine Minor-Version):
+Additive optional fields on `RFCommandData` (omitted from `to_dict()` when
+unset/false so existing stores remain byte-identical):
 
-| Von → nach | Änderung |
+- `preserve_raw: bool` — bypass `normalize()` / `IDLE_TRIM_US` when sending
+  protocol-generated timings (e.g. preserving long trailers).
+- `steps: list[RFCommandStep]` — optional multi-step sequence (`data`, `repeat`,
+  `delay_after_ms`, `preserve_raw`) transmitted consecutively under the shared
+  transceiver lock.
+
+**Schema versions / migrations** (`storage.py`, exactly one minor version per step):
+
+| From → to | Change |
 |---|---|
-| 1.1 → 1.2 | `repeat: 0` hieß „Standard (7)“, heißt jetzt „einmal senden“ → gespeicherte Nullen werden 7 |
-| 1.2 → 1.3 | jeder Befehls-Slot enthält eine **Liste** von Varianten statt eines Objekts |
+| 1.1 → 1.2 | `repeat: 0` meant “default (7)”, now means “send once” → stored zeros become 7 |
+| 1.2 → 1.3 | Each command slot holds a **list** of variants instead of a single object |
 
-Config-Entry 1.1 → 1.2 (`async_migrate_entry`): Geräte-`default_repeat` 0 → 7.
+Config entry 1.1 → 1.2 (`async_migrate_entry`): device `default_repeat` 0 → 7.
 
-**Decoder-Revision:** `rf_analysis.DECODER_REVISION` steht als `decoder_revision`
-im Store. Ist der gespeicherte Wert kleiner, dekodiert `RFDeviceStore` beim Laden
-jeden gespeicherten Befehl neu aus seinen Roh-Timings (`RFCommandData.redecode`:
-Fingerprint + `STORED_DECODE_KEYS`; die Timings selbst bleiben unverändert). So
-passen gelernte Codes nach Decoder-Korrekturen (z. B. P4-Frame-Gap, P8-Polarität)
-weiterhin zu empfangenen Signalen.
+**Decoder revision:** `rf_analysis.DECODER_REVISION` is persisted as
+`decoder_revision` in the store. When the stored value is lower, `RFDeviceStore`
+re-decodes every stored command from its raw timings on load
+(`RFCommandData.redecode`: refreshes fingerprint + `STORED_DECODE_KEYS`; raw
+timings themselves are never modified). This ensures learned codes continue to
+match received signals after decoder fixes (e.g. P4 frame gap, P8 polarity).
 
-**Rotations-Zustand:** eigener kleiner Store `.storage/rf_device_manager_rotation`
-(`{"next": {code_id: {slot: index}}}`), verzögert gespeichert (5 s) und beim
-HA-Shutdown geschrieben. Getrennt vom Code-Store, weil er sich bei jedem Senden
-ändert.
+**Rotation state:** separate small store `.storage/rf_device_manager_rotation`
+(`{"next": {code_id: {slot: index}}}`), saved debounced (5 s) and flushed on HA
+shutdown. Separated from the code store because it changes on every send.
 
-## 3. Module
+## 3. Modules
 
 ```
 custom_components/rf_device_manager/
 ├─ manifest.json          # dependencies=[radio_frequency], after_dependencies=[esphome]
-├─ const.py               # Domain, Entity-Typen, Frequenz-Presets, Defaults, Events
-├─ models.py              # Dataclasses: RFCommandData, RFCode, RFDeviceConfig,
-│                         #   CapturedSignal, SlotSpec + build_slots()
-├─ decoders.py            # Protokoll-Erkennung: Dekoder-Kette (DECODERS-Registry) mit
-│                         #   je einem dokumentierten Detektor pro Kodierungs-Muster
-│                         #   (space_distance, mark_width, pwm/rc-switch, manchester),
-│                         #   EncodingInfo-Labels fürs UI, RC_PROTOCOLS-Tabelle.
-│                         #   Rein stdlib → standalone testbar (tests/test_decoders.py)
-├─ rf_analysis.py         # Normalisierung (Glitch-Filter), Frame-Splitting, Basiseinheit,
-│                         #   Fingerprints (bit-basiert, jitter-immun), Ähnlichkeit/
-│                         #   Clustering-Primitiven, UI-Zusammenfassungen, Encoder
-│                         #   (tristate/binär/rc-switch), Pronto-/Manual-Input-Parser
-├─ storage.py             # RFDeviceStore (Store 1.3, delay-save, CRUD, Migrationen,
-│                         #   Re-Decode bei neuer DECODER_REVISION)
-├─ command_rotation.py    # CommandRotation: nächste Variante je (Code, Slot),
-│                         #   Reset/Persistenz-Serialisierung (rein stdlib)
-├─ rf_manager.py          # RFManager (Senden via radio_frequency-Helper, Transmitter-
-│                         #   Discovery), ReceiverHub (ESPHome-Subscribe + Bus-Fallback,
-│                         #   Connection-Lifecycle-Callbacks + Reconnect-Scan), CodeMatcher
-│                         #   für Empfang externer Codes), LearnSession (Cluster+Ranking)
-├─ device_manager.py      # CRUD Geräte/Codes, Registry-Sync, Duplizieren, Events
-├─ coordinator.py         # RFDeviceCoordinator (DataUpdateCoordinator, push-basiert)
-├─ entity_factory.py      # RFCodeEntity-Basis (CoordinatorEntity + RestoreEntity),
-│                         #   Sende-Helfer, Empfangs-Mixin (Fingerprint-Match),
-│                         #   dynamisches Add/Remove, EntityDescriptions je Typ
+├─ const.py               # Domain, entity types, frequency presets, defaults, events, shared TX lock key
+├─ models.py              # Dataclasses: RFCommandStep, RFCommandData, RFCode, RFDeviceConfig,
+│                         #   CapturedSignal, SlotSpec + build_slots() + resolve_brightness_mode()
+├─ decoders.py            # Protocol detection: decoder chain (DECODERS registry) with
+│                         #   one documented detector per encoding scheme
+│                         #   (space_distance, mark_width, hamulight_l2446, pwm, manchester),
+│                         #   EncodingInfo labels for the UI, RC_PROTOCOLS table.
+│                         #   Stdlib-only → standalone testable (tests/test_decoders.py)
+├─ rf_analysis.py         # Normalization (glitch filter), frame splitting, base unit estimation,
+│                         #   bit-based jitter-immune fingerprints, similarity/clustering,
+│                         #   UI summaries, encoders (tri-state/binary/rc-switch),
+│                         #   Pronto/manual-input parsers
+├─ presets.py             # Pure-Python protocol presets (Hamulight Apex L2446,
+│                         #   HG Power SX100M/SX150M/SX200M) incl. multi-step sequences
+├─ storage.py             # RFDeviceStore (schema 1.3, delay-save, CRUD, migrations,
+│                         #   re-decode on DECODER_REVISION bump)
+├─ command_rotation.py    # CommandRotation: next variant per (code, slot),
+│                         #   reset/persistence serialization (stdlib-only)
+├─ rf_manager.py          # RFManager (sending via radio_frequency helper, multi-step sequences,
+│                         #   shared per-transceiver TX lock, transmitter discovery),
+│                         #   ReceiverHub (ESPHome subscribe + bus fallback, reconnect scan),
+│                         #   CodeMatcher (external receive matching), LearnSession
+├─ device_manager.py      # CRUD for devices/codes, registry sync, duplication, events
+├─ coordinator.py         # RFDeviceCoordinator (DataUpdateCoordinator, push-based)
+├─ entity_factory.py      # RFCodeEntity base (CoordinatorEntity + RestoreEntity),
+│                         #   send helper, receive mixin (fingerprint matching),
+│                         #   dynamic add/remove, per-type EntityDescriptions
 ├─ switch.py light.py fan.py cover.py button.py
-│  select.py number.py sensor.py binary_sensor.py     # 9 Plattformen
-├─ config_flow.py         # Menü: Gerät erstellen / duplizieren; Reconfigure;
-│                         #   OptionsFlow: Einstellungen, Code hinzufügen (Anlernen mit
-│                         #   async_show_progress, Signal-Auswahl, Test, Manuell),
-│                         #   Codes verwalten (bearbeiten/neu anlernen/testen/löschen)
-├─ services.py services.yaml   # send_code, send_raw, learn_code (mit Response-Daten)
-├─ repairs.py             # Fixable Issue: fehlender Transmitter → Ersatz wählen
-├─ diagnostics.py         # Entry-Diagnose (gekürzte Timings)
+│  select.py number.py sensor.py binary_sensor.py     # 9 platforms
+├─ config_flow.py         # Menu: create/duplicate device; reconfigure;
+│                         #   OptionsFlow: settings, add preset, add code (learn wizard with
+│                         #   async_show_progress, signal selection, test, manual),
+│                         #   bulk buttons, manage codes (edit/re-learn/test/delete)
+├─ services.py services.yaml   # send_code, send_raw, learn_code (with response data)
+├─ repairs.py             # Fixable issue: missing transmitter → pick replacement
+├─ diagnostics.py         # Entry diagnostics (truncated timings)
 ├─ icons.json
 ├─ strings.json + translations/{en,de}.json
-└─ __init__.py            # Setup, Runtime-Data, Plattform-Forwarding, Migration
+└─ __init__.py            # Setup, runtime data, platform forwarding, migration
 ```
 
-## 4. Datenfluss
+## 4. Data Flow
 
-**Senden:** Entities und `send_code` wählen über
-`RFManager.async_send_variants()` den nächsten Eintrag je Code-Slot und senden
-ihn über `async_send()`; `send_raw` und der Lerntest senden weiterhin direkt.
-Die Rotationsposition wird persistiert und übersteht HA-Neustarts. Erkannte
-Fernbedienungs-Eingaben setzen den nächsten Eintrag auf den Nachfolger des
-empfangenen Codes – auch, wenn die Entprellung den Empfang sonst verwirft
-(schneller Doppeldruck). Schlägt ein Senden fehl, wird die Rotation
-zurückgesetzt, damit die nicht gesendete Variante beim nächsten Mal erneut
-drankommt. `send_code` lehnt deaktivierte Codes und Geräte ab. Mit der Geräte-Option `rotation_reset_on_other` setzt jedes
-Senden/Empfangen eines Befehls die Rotation aller *anderen* Befehle des Geräts
-auf die erste Variante zurück (Fernbedienungen, die die Codefolge einer Taste
-beim Drücken einer anderen neu starten). Der eigentliche Versand läuft
-über `_StoredCommand(RadioFrequencyCommand)` und
-`radio_frequency.async_send_command()` zum ESPHome-Transmitter. Die Verfügbarkeit
-der Entities folgt dem Transmitter-State (`async_track_state_change_event`).
+**Sending:** Entities and `send_code` pick the next variant per code slot via
+`RFManager.async_send_variants()` and transmit it through `async_send()`;
+`send_raw` and the learn test send directly. Rotation position is persisted
+across HA restarts. Matched physical-remote receptions advance the next send to
+the variant following the received one — even when debounce drops the event
+(rapid double press). Failed sends roll back the rotation so the unsent variant
+is retried next time. `send_code` refuses disabled codes and devices. With the
+device option `rotation_reset_on_other`, sending or receiving one command resets
+the rotation of all *other* commands of the device to their first variant.
 
-**Anlernen (Options Flow):** Schrittanzeige je Slot („Schritt 2/4 – Code für
-‚Schließen‘“) → `async_show_progress` mit LearnSession-Task („Warte auf RF-Signal…“)
-→ Hub liefert Signale → Dedupe per Fingerprint und Code-Clustering → Auswahlliste
-mit Analyse-Vorschau (Pulse, Basiseinheit, Bits, Hex, Protokollvermutung) und
-Mehrfachauswahl (alle plausiblen Kandidaten vorausgewählt:
-`rf_analysis.preselected_signal_indices`) → stärkste Kandidaten werden in ihrer
-Erstempfangsreihenfolge gespeichert → Test der ersten ausgewählten Variante → nächster Slot → Store/Entities live
-(Coordinator-Diff, kein Reload).
+`async_send()` acquires a shared `asyncio.Lock` per physical transceiver device
+(`hass.data["radio_frequency_tx_locks"]`) so concurrent sends — including
+multi-step sequences — never interleave. When `command.steps` is non-empty,
+each step is transmitted in order (bypassing `normalize()` when `preserve_raw`
+is set), waiting `air_time + delay_after_ms` between steps. Single-step
+commands use `_StoredCommand(RadioFrequencyCommand)` and
+`radio_frequency.async_send_command()`. Entity availability tracks the
+transmitter state (`async_track_state_change_event`).
 
-**Empfangen (alle Entities):** Jede Entity registriert die Fingerprints und
-Bitfolgen ihrer Befehlsvarianten beim zentralen `CodeMatcher`. Eine einzige
-Hub-Subscription vergleicht eingehende Captures mit den registrierten Varianten
-und wählt pro Entity den besten Treffer. Der Matcher übergibt auch den Index der
-passenden Kommandovariante; damit wird die nächste Sendeposition synchronisiert.
-Anschließend passt `_on_rf_match(slot, signal)` den Zustand an (Schalter kippt,
-Cover öffnet, Ventilatorstufe ändert sich …) und feuert das Bus-Event
-`rf_device_manager_code_received`. So werden auch externe Auslösungen
-(Original-Fernbedienung) in HA sichtbar; sensor/binary_sensor nutzen denselben
-Pfad als primäre Zustandsquelle (Binary Sensor optional mit Auto-Off `off_delay`).
+**Absolute light brightness levels:** In addition to relative `brightness_up` /
+`brightness_down` stepping, `light` codes support `brightness_mode: "levels"`
+with `brightness_level:<1..255>` slots. Turning on with a brightness value
+snaps directly to the nearest configured slot without flashing `on` first.
 
-**Umschalt-Taste (switch/light ohne `off`-Slot):** Ist nur `on` angelernt,
-gilt es als Ein/Aus-Toggle (`RFCodeEntity._on_toggles_power`). Ein empfangenes
-`on` kippt den Zustand, und gesendet wird nur, wenn sich der Zustand ändert –
-sonst würde der Toggle das Gerät invertieren.
+**Learning (Options Flow):** Per-slot progress header (“Step 2/4 – command for
+‘Close’”) → `async_show_progress` running `LearnSession` (“Waiting for RF
+signal…”) → hub delivers captures → dedup by fingerprint and code clustering →
+multi-select list with analysis preview (pulses, base unit, bits, hex, protocol
+guess; plausible candidates preselected via
+`rf_analysis.preselected_signal_indices`) → strongest candidates stored in
+first-seen order → test first variant → next slot → store/entities update live
+via coordinator diff (no reload).
 
-**Reaktionszeit:** Sende-Aktionen schreiben den optimistischen Zustand *vor* dem
-Await der Übertragung → sofortiges UI-Feedback.
+**Receiving (all entities):** Every entity registers all variant fingerprints
+and bit strings with the central `CodeMatcher`. A single hub subscription
+compares incoming captures against registered variants and selects the closest
+match per entity (and within a device `group`). The matcher passes the matched
+variant index to synchronize rotation, then `_on_rf_match(slot, signal)` updates
+entity state (switches flip, covers open, fans change speed, lights update
+exact brightness levels) and fires `rf_device_manager_code_received`. `sensor`
+and `binary_sensor` use the same path as their primary state source (binary
+sensors support optional auto-off `off_delay`).
 
-## 5. Erweiterbarkeit
+**Toggle-only power button (switch/light without an `off` slot):** When only
+`on` is configured, it behaves as a power toggle
+(`RFCodeEntity._on_toggles_power`). A received `on` flips the state, and HA
+only transmits the toggle when the requested state differs from the current one.
 
-- **IR:** `rf_manager` kapselt Transport; ein `InfraredTransport` kann die Core-
-  `infrared`-Helper (`async_send_command`, `async_subscribe_receiver`) nutzen.
-- **MQTT/weitere Quellen:** `ReceiverHub`-Quellen und Sende-Transports sind Listen —
-  neue Quellen registrieren sich mit `(name, subscribe_fn)`.
-- **Protokolle:** Die Dekoder-Kette in `decoders.py` (`DECODERS`-Registry) ist rein
-  additiv erweiterbar — ein neuer Detektor ist eine Funktion `FrameContext →
-  DecodedFrame | None` plus Registry-Eintrag, Label und Testfall (Anleitung im
-  Modul-Docstring). `RC_PROTOCOLS` (rc-switch) und das `protocol`-Feld im Storage
-  sind offen.
-- **Gruppen/Szenen/Cloud/Backup:** Store-Schema versioniert (`STORAGE_VERSION`,
-  `async_migrate`), Diagnostics liefert Export; Codes sind reine Daten.
+**Responsiveness:** Send actions write the optimistic state *before* awaiting
+transmission so the UI updates immediately.
+
+## 5. Extensibility
+
+- **IR:** `rf_manager` encapsulates transport; an `InfraredTransport` can reuse
+  Core's `infrared` helpers (`async_send_command`, `async_subscribe_receiver`).
+- **MQTT / other sources:** `ReceiverHub` sources and transmit transports can
+  be extended with additional `(name, subscribe_fn)` adapters.
+- **Protocols:** The decoder chain in `decoders.py` (`DECODERS` registry) is
+  purely additive — each detector is a `FrameContext → DecodedFrame | None`
+  function plus registry entry, UI label, and test cases (see module docstring).
+  `RC_PROTOCOLS` (rc-switch) and the stored `protocol` field remain open.
+- **Presets:** Built-in protocol templates in `presets.py` generate `RFCode`
+  records (including multi-step sequences and `preserve_raw` flags) cleanly
+  without coupling HA logic into protocol math.
+- **Groups / scenes / cloud / backups:** Store schema is versioned
+  (`STORAGE_VERSION`, `async_migrate`), diagnostics provides exports, and codes
+  are plain serializable data.

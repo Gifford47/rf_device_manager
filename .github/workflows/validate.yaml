@@ -25,6 +25,8 @@ jobs:
         run: python tests/test_models.py
       - name: Run command rotation tests
         run: python tests/test_rotation.py
+      - name: Run preset tests
+        run: python tests/test_presets.py
 
   integration-tests:
     name: Integration tests (pinned HA)

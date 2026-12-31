@@ -197,6 +197,41 @@ component or a recent ESPHome). The transmitter's `carrier_duty_percent`
 **must be 100 %** for RF, and `on_transmit`/`on_complete` switch the CC1101
 between TX and RX so it can both send and learn.
 
+### ESPHome config (ASK/OOK + 2-FSK multi-modulation)
+
+If you control both **ASK/OOK** devices (e.g. HG Power SX100M/SX150M/SX200M fans)
+and **2-FSK 25 kHz** devices (e.g. Hamulight Apex L2446 lights) from one ESP32 +
+CC1101, use the reusable package in
+[`esphome/cc1101-rf-proxy.yaml`](esphome/cc1101-rf-proxy.yaml) together with
+the ready-to-use node config in
+[`esphome/cc1101-control.example.yaml`](esphome/cc1101-control.example.yaml):
+
+```yaml
+substitutions:
+  freq_rx: 433.947MHz
+
+esphome:
+  name: cc1101-control
+  friendly_name: "CC1101 RF Proxy"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    advanced:
+      sram1_as_iram: true
+      flash_chip: generic
+
+packages:
+  cc1101_rf_proxy: github://darth-hp/rf_device_manager/esphome/cc1101-rf-proxy.yaml@main
+```
+
+It wires `GPIO27` (TX), `GPIO26` (RX) and `GPIO2` (status LED) and exposes two
+`ir_rf_proxy` transmitters (`CC1101 OOK TX` and `CC1101 2-FSK 25kHz TX`) that
+switch frequency and modulation dynamically via `on_control`. The radio stays
+silent in `IDLE` by default; enable the diagnostic **RX Sniffer (30s)** switch
+before starting the learning wizard.
+
 ### Event fallback for learning (optional)
 
 Nodes without an ir_rf_proxy receiver can forward captures as an HA event:
@@ -270,6 +305,7 @@ permanently in each entity's `commands` attribute:
 |---|---|---|
 | **Space distance** | constant mark, short/long space | EV1527, PT2262, most cheap 433 MHz remotes |
 | **Pulse width** | constant space, short/long mark | SIRC-style remotes, rc-switch protocol 8 |
+| **Hamulight L2446** | 48-bit LSB-first PWM + checksum | Hamulight Apex L2446 (2-FSK) |
 | **PWM (rc-switch)** | mark *and* space share the bit | rc-switch protocols 1–5 and 7 (guess included) |
 | **Manchester** | every bit is a level transition | Oregon sensors, some fan remotes |
 
@@ -336,6 +372,7 @@ Home Assistant installation:
 python tests/test_decoders.py
 python tests/test_models.py
 python tests/test_rotation.py
+python tests/test_presets.py
 ```
 
 Integration tests (storage migrations, setup, rotation persistence, config
@@ -387,7 +424,7 @@ The icon works on both light and dark backgrounds, so there is no separate
 
 ## 🏗️ Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (German) for the data model, module
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model, module
 overview, API foundations (radio_frequency / aioesphomeapi) and extension
 points (IR, MQTT, additional protocols).
 

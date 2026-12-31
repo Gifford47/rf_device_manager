@@ -74,6 +74,7 @@
         "description": "Verwalte Einstellungen und RF-Codes dieses Geräts.",
         "menu_options": {
           "device_settings": "Geräteeinstellungen",
+          "add_preset": "Gerät aus Vorlage hinzufügen",
           "add_buttons": "Tasten hinzufügen (mehrere auf einmal anlernen)",
           "add_code": "Neuen RF-Code hinzufügen",
           "manage_codes": "RF-Codes verwalten"
@@ -106,6 +107,38 @@
           "repeat": "Wiederholungen (überschreibt Gerätestandard)"
         }
       },
+      "add_preset": {
+        "title": "Gerät aus Vorlage hinzufügen",
+        "description": "Wähle eine integrierte Protokoll-Vorlage, um alle Befehle (inklusive mehrstufiger Sequenzen) automatisch zu erzeugen.",
+        "data": {
+          "preset": "Vorlage"
+        }
+      },
+      "preset_hamulight": {
+        "title": "Hamulight Apex L2446",
+        "description": "Erstellt eine dimmbare Lampe (10 Stufen mit 63 ms Wake-up-Pause) und eine Pairing-Taste (16 Bursts) auf **{device_name}**.",
+        "data": {
+          "name": "Lampenname",
+          "preset_key": "24-Bit-RF-Key"
+        },
+        "data_description": {
+          "preset_key": "24 kommagetrennte Bits (z. B. 1,1,1,…) oder 6 Hex-Zeichen LSB-first (z. B. A1B2C3)."
+        }
+      },
+      "preset_hgpower": {
+        "title": "HG Power Lüfter",
+        "description": "Erstellt einen umkehrbaren SX100M / SX150M / SX200M Lüfter (3 Stufen, Abluft/Zuluft, idempotente Aus-Sequenz) auf **{device_name}**.",
+        "data": {
+          "name": "Lüftername",
+          "preset_model": "Modell",
+          "preset_key": "20-Bit-Präfix",
+          "preset_pulse_length": "Pulslänge (µs)",
+          "preset_repeats": "Frame-Wiederholungen"
+        },
+        "data_description": {
+          "preset_key": "20 Binärziffern, ein vollständiger 24-Bit-Binärcode oder 6 Hex-Zeichen (die ersten 20 Bits werden verwendet)."
+        }
+      },
       "add_buttons": {
         "title": "Tasten hinzufügen",
         "description": "Ein Tastenname pro Zeile (oder kommagetrennt). Jeder wird zu einer zustandslosen Tasten-Entität auf **{device_name}**.\n\nDanach wartet der Assistent nacheinander auf jede Taste: auf der echten Fernbedienung drücken, Ergebnis prüfen, speichern – dann lauscht er auf die nächste. Tasten werden sofort gespeichert.",
@@ -124,7 +157,9 @@
         "data": {
           "has_off": "Separater Aus-Befehl",
           "has_brightness": "Helligkeitsbefehle (heller/dunkler)",
+          "brightness_mode": "Helligkeitsmodus",
           "brightness_steps": "Helligkeitsstufen",
+          "brightness_levels": "Absolute Helligkeitsstufen (kommagetrennt, 1–254)",
           "speed_count": "Anzahl Geschwindigkeitsstufen",
           "has_oscillate": "Oszillations-Befehl",
           "has_direction": "Drehrichtungs-Befehle",
@@ -135,6 +170,10 @@
           "mode": "Darstellung",
           "off_delay": "Auto-Aus-Verzögerung (Sekunden)",
           "device_class": "Geräteklasse"
+        },
+        "data_description": {
+          "brightness_mode": "Wähle „Relativ“ für Heller/Dunkler-Tasten oder „Absolute Stufen“, wenn jede Helligkeit einen eigenen RF-Befehl besitzt.",
+          "brightness_levels": "Optionale Liste von Helligkeitswerten (1–254) für absolute Stufen. Leer lassen für gleichmäßige Verteilung über „Helligkeitsstufen“."
         }
       },
       "slot_menu": {
@@ -317,7 +356,10 @@
       "manual_variant_required": "Füge mindestens eine nicht leere Kommandovariante hinzu und entferne leere Einträge.",
       "invalid_input_format": "Wähle ein unterstütztes RF-Datenformat.",
       "invalid_button_names": "Bitte mindestens einen Tastennamen eingeben.",
-      "duplicate_button_names": "Tastennamen müssen auf diesem Gerät eindeutig sein (inkl. vorhandener Codes)."
+      "duplicate_button_names": "Tastennamen müssen auf diesem Gerät eindeutig sein (inkl. vorhandener Codes).",
+      "invalid_hamulight_key": "Gib einen gültigen 24-Bit-Key ein (24 kommagetrennte Bits oder 6 Hex-Zeichen).",
+      "invalid_hgpower_prefix": "Gib einen gültigen Präfix ein (20 oder 24 Binärziffern oder 6 Hex-Zeichen).",
+      "invalid_brightness_levels": "Gib kommagetrennte Ganzzahlen zwischen 1 und 254 ein."
     },
     "abort": {
       "no_codes": "Dieses Gerät hat noch keine RF-Codes."
@@ -327,6 +369,19 @@
     "frequency_preset": {
       "options": {
         "custom": "Eigene Frequenz…"
+      }
+    },
+    "preset": {
+      "options": {
+        "hamulight_l2446": "Hamulight Apex L2446 (Lampe + Pairing-Taste)",
+        "hgpower_fan": "HG Power SX100M / SX150M / SX200M (umkehrbarer Lüfter)"
+      }
+    },
+    "brightness_mode": {
+      "options": {
+        "none": "Keine Helligkeitssteuerung",
+        "relative": "Relativ (Heller-/Dunkler-Tasten)",
+        "levels": "Absolute Stufen (ein Befehl pro Stufe)"
       }
     },
     "entity_type": {

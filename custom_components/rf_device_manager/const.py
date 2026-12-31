@@ -110,16 +110,34 @@ CONF_BUTTON_NAMES = "button_names"
 CONF_HAS_OFF = "has_off"
 CONF_HAS_STOP = "has_stop"
 CONF_HAS_BRIGHTNESS = "has_brightness"
+CONF_BRIGHTNESS_MODE = "brightness_mode"
 CONF_BRIGHTNESS_STEPS = "brightness_steps"
+CONF_BRIGHTNESS_LEVELS = "brightness_levels"
 CONF_SPEED_COUNT = "speed_count"
 CONF_HAS_OSCILLATE = "has_oscillate"
 CONF_HAS_DIRECTION = "has_direction"
+CONF_REMEMBER_SPEED = "remember_speed"
 CONF_OPTIONS = "options"
 CONF_VALUES = "values"
 CONF_UNIT = "unit_of_measurement"
 CONF_DEVICE_CLASS = "device_class"
 CONF_OFF_DELAY = "off_delay"
 CONF_NUMBER_MODE = "mode"
+
+# Light brightness modes
+BRIGHTNESS_MODE_NONE = "none"
+BRIGHTNESS_MODE_RELATIVE = "relative"
+BRIGHTNESS_MODE_LEVELS = "levels"
+
+# Device presets (protocol templates)
+CONF_PRESET = "preset"
+CONF_PRESET_KEY = "preset_key"
+CONF_PRESET_MODEL = "preset_model"
+CONF_PRESET_PULSE_LENGTH = "preset_pulse_length"
+CONF_PRESET_REPEATS = "preset_repeats"
+PRESET_HAMULIGHT_L2446 = "hamulight_l2446"
+PRESET_HGPOWER_FAN = "hgpower_fan"
+PRESETS: list[str] = [PRESET_HAMULIGHT_L2446, PRESET_HGPOWER_FAN]
 
 # ---------------------------------------------------------------------------
 # RF data formats stored in a command's ``protocol`` field
@@ -224,6 +242,7 @@ ISSUE_MISSING_TRANSMITTER = "missing_transmitter"
 
 RADIO_FREQUENCY_DOMAIN = "radio_frequency"
 ESPHOME_DOMAIN = "esphome"
+SHARED_TX_LOCKS_KEY = "radio_frequency_tx_locks"
 
 # Signals with a leading/trailing gap longer than this are trimmed before
 # storing/sending; such idle periods are not part of the RF code.

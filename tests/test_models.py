@@ -25,6 +25,12 @@ sys.modules["rfdm"] = package
 
 const = types.ModuleType("rfdm.const")
 for name, value in {
+    "BRIGHTNESS_MODE_LEVELS": "levels",
+    "BRIGHTNESS_MODE_NONE": "none",
+    "BRIGHTNESS_MODE_RELATIVE": "relative",
+    "CONF_BRIGHTNESS_LEVELS": "brightness_levels",
+    "CONF_BRIGHTNESS_MODE": "brightness_mode",
+    "CONF_BRIGHTNESS_STEPS": "brightness_steps",
     "CONF_HAS_BRIGHTNESS": "has_brightness",
     "CONF_HAS_DIRECTION": "has_direction",
     "CONF_HAS_OFF": "has_off",
@@ -208,6 +214,104 @@ class RedecodeTests(unittest.TestCase):
 
     def test_redecode_skips_empty_commands(self) -> None:
         self.assertFalse(models.RFCommandData().redecode())
+
+
+class CommandStepsAndLightLevelsTests(unittest.TestCase):
+    """Multi-step sequences, preserve_raw, and absolute light brightness levels."""
+
+    def test_default_command_omits_preserve_raw_and_steps(self) -> None:
+        cmd = models.RFCommandData(data=[100, -300])
+        serialized = cmd.to_dict()
+        self.assertNotIn("preserve_raw", serialized)
+        self.assertNotIn("steps", serialized)
+
+    def test_steps_and_preserve_raw_round_trip(self) -> None:
+        cmd = models.RFCommandData(
+            data=[398, -1194, 796, -31442],
+            preserve_raw=True,
+            steps=[
+                models.RFCommandStep(
+                    data=[398, -1194, 796, -30646],
+                    repeat=0,
+                    delay_after_ms=63,
+                    preserve_raw=True,
+                ),
+                models.RFCommandStep(
+                    data=[398, -1194, 796, -31442],
+                    repeat=0,
+                    delay_after_ms=50,
+                    preserve_raw=True,
+                ),
+            ],
+        )
+        serialized = cmd.to_dict()
+        self.assertTrue(serialized["preserve_raw"])
+        self.assertEqual(len(serialized["steps"]), 2)
+        self.assertIn("2 steps", cmd.protocol_summary())
+
+        restored = models.RFCommandData.from_dict(serialized)
+        self.assertTrue(restored.preserve_raw)
+        self.assertEqual(len(restored.steps), 2)
+        self.assertEqual(restored.steps[0].delay_after_ms, 63)
+        self.assertTrue(restored.steps[0].preserve_raw)
+        self.assertEqual(restored.steps[1].data[-1], -31442)
+
+    def test_light_build_slots_modes(self) -> None:
+        none_slots = [s.key for s in models.build_slots("light", {})]
+        self.assertEqual(none_slots, ["on", "off"])
+
+        legacy_rel = [
+            s.key for s in models.build_slots("light", {"has_brightness": True})
+        ]
+        self.assertEqual(
+            legacy_rel, ["on", "off", "brightness_up", "brightness_down"]
+        )
+
+        explicit_rel = [
+            s.key
+            for s in models.build_slots(
+                "light", {"brightness_mode": "relative", "has_off": False}
+            )
+        ]
+        self.assertEqual(
+            explicit_rel, ["on", "brightness_up", "brightness_down"]
+        )
+
+        custom_levels = [
+            s.key
+            for s in models.build_slots(
+                "light",
+                {
+                    "brightness_mode": "levels",
+                    "brightness_levels": [220, 3, 25, 25],
+                },
+            )
+        ]
+        self.assertEqual(
+            custom_levels,
+            ["on", "off", "brightness_level:3", "brightness_level:25", "brightness_level:220"],
+        )
+
+        even_levels = [
+            s.key
+            for s in models.build_slots(
+                "light", {"brightness_mode": "levels", "brightness_steps": 4}
+            )
+        ]
+        self.assertEqual(
+            even_levels,
+            ["on", "off", "brightness_level:64", "brightness_level:128", "brightness_level:191"],
+        )
+
+    def test_brightness_level_slot_label(self) -> None:
+        self.assertEqual(
+            models.slot_label("brightness_level:25", "en"),
+            "Brightness 10% (25)",
+        )
+        self.assertEqual(
+            models.slot_label("brightness_level:25", "de"),
+            "Helligkeit 10 % (25)",
+        )
 
 
 if __name__ == "__main__":

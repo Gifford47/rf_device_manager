@@ -1,0 +1,152 @@
+substitutions:
+  # Default SPI / GPIO pinout (ESP32 DevKit + CC1101 3.3V module)
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+  clk_pin: GPIO18
+  cs_pin: GPIO5
+  tx_pin: GPIO27
+  rx_pin: GPIO26
+  led_pin: GPIO2
+
+  # Default RX frequency (upper edge of a 433.920 MHz 2-FSK signal with ±25 kHz deviation).
+  # Adjust slightly to compensate for your CC1101 module's crystal offset (typically ±20 kHz).
+  freq_rx: 433.945MHz
+  freq_filter: 58kHz
+  # 2-FSK deviation: 25kHz sets the CC1101 DEVIATN register to ~25.39 kHz.
+  freq_2fsk: 25kHz
+  # Auto-disable RX sniffer after this duration to keep the RF floor silent.
+  rx_sniffer_timeout: 30s
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      # Start silent in IDLE; RX is only enabled on demand via rx_sniffer_switch
+      - cc1101.set_idle: cc1101_radio
+
+spi:
+  mosi_pin: ${mosi_pin}
+  miso_pin: ${miso_pin}
+  clk_pin: ${clk_pin}
+
+cc1101:
+  id: cc1101_radio
+  cs_pin:
+    number: ${cs_pin}
+    ignore_strapping_warning: true
+  frequency: ${freq_rx}
+  modulation_type: ASK/OOK
+  filter_bandwidth: ${freq_filter}
+
+output:
+  - platform: gpio
+    pin:
+      number: ${led_pin}
+      ignore_strapping_warning: true
+    id: internal_led
+
+remote_transmitter:
+  - id: rf_tx
+    pin:
+      number: ${tx_pin}
+    carrier_duty_percent: 100%
+    non_blocking: true
+    on_transmit:
+      - output.turn_on: internal_led
+      - cc1101.begin_tx: cc1101_radio
+      - lambda: 'delayMicroseconds(2000);'
+    on_complete:
+      - output.turn_off: internal_led
+      - if:
+          condition:
+            switch.is_on: rx_sniffer_switch
+          then:
+            - cc1101.set_frequency:
+                id: cc1101_radio
+                value: ${freq_rx}
+            - cc1101.set_modulation_type:
+                id: cc1101_radio
+                value: ASK/OOK
+            - cc1101.begin_rx: cc1101_radio
+          else:
+            - cc1101.set_idle: cc1101_radio
+
+remote_receiver:
+  id: rf_rx
+  pin: ${rx_pin}
+  dump: []
+  filter: 120us
+  idle: 4ms
+  tolerance: 50%
+
+# Native Home Assistant radio_frequency proxy entities (no fixed frequency -> full CC1101 range)
+radio_frequency:
+  - platform: ir_rf_proxy
+    id: rf_tx_ook
+    name: "CC1101 OOK TX"
+    remote_transmitter_id: rf_tx
+    on_control:
+      then:
+        - if:
+            condition:
+              lambda: 'return x.get_frequency().has_value() && *x.get_frequency() > 0;'
+            then:
+              - cc1101.set_frequency:
+                  id: cc1101_radio
+                  value: !lambda 'return static_cast<float>(*x.get_frequency());'
+        - cc1101.set_modulation_type:
+            id: cc1101_radio
+            value: ASK/OOK
+
+  - platform: ir_rf_proxy
+    id: rf_tx_fsk
+    name: "CC1101 2-FSK 25kHz TX"
+    remote_transmitter_id: rf_tx
+    on_control:
+      then:
+        - if:
+            condition:
+              lambda: 'return x.get_frequency().has_value() && *x.get_frequency() > 0;'
+            then:
+              - cc1101.set_frequency:
+                  id: cc1101_radio
+                  value: !lambda 'return static_cast<float>(*x.get_frequency());'
+        - cc1101.set_modulation_type:
+            id: cc1101_radio
+            value: 2-FSK
+        - cc1101.set_fsk_deviation:
+            id: cc1101_radio
+            value: ${freq_2fsk}
+
+  - platform: ir_rf_proxy
+    id: rf_rx_sniffer
+    name: "CC1101 RX Sniffer"
+    remote_receiver_id: rf_rx
+
+script:
+  - id: rx_sniffer_auto_off
+    mode: restart
+    then:
+      - delay: ${rx_sniffer_timeout}
+      - switch.turn_off: rx_sniffer_switch
+
+switch:
+  - platform: template
+    id: rx_sniffer_switch
+    name: "RX Sniffer (30s)"
+    icon: "mdi:radar"
+    entity_category: diagnostic
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_on_action:
+      - cc1101.set_frequency:
+          id: cc1101_radio
+          value: ${freq_rx}
+      - cc1101.set_modulation_type:
+          id: cc1101_radio
+          value: ASK/OOK
+      - cc1101.begin_rx: cc1101_radio
+      - script.execute: rx_sniffer_auto_off
+    turn_off_action:
+      - script.stop: rx_sniffer_auto_off
+      - cc1101.set_idle: cc1101_radio

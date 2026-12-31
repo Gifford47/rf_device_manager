@@ -95,6 +95,11 @@ ENCODINGS: dict[str, EncodingInfo] = {
         name_en="Pulse width (mark-modulated)",
         name_de="Pulsbreite (Mark-moduliert)",
     ),
+    "hamulight_l2446": EncodingInfo(
+        key="hamulight_l2446",
+        name_en="Hamulight Apex L2446 (48-bit)",
+        name_de="Hamulight Apex L2446 (48-Bit)",
+    ),
     "pwm": EncodingInfo(
         key="pwm",
         name_en="PWM (rc-switch)",
@@ -326,6 +331,72 @@ def _decode_mark_width(context: FrameContext) -> DecodedFrame | None:
     )
 
 
+def _decode_hamulight_l2446(context: FrameContext) -> DecodedFrame | None:
+    """Hamulight Apex L2446 (BC2102 2-FSK) 48-bit frame with checksum.
+
+    Each burst carries 48 LSB-first PWM bits (base T ~ 415 µs) followed by
+    a 2T trailer mark::
+
+        bit 0:  1T mark, 3T space   (mark ~ 415 µs)
+        bit 1:  3T mark, 1T space   (mark ~ 1245 µs)
+
+    Payload layout (6 bytes, LSB-first per byte): ``k0, k1, k2, mode,
+    state, checksum`` where ``checksum = (k0 + k1 + k2 + mode + state) & 0xFF``.
+    Valid ``(mode, state)`` pairs are ``(0x01, 0x00)`` (pair),
+    ``(0x02, 0x00|0xFF)`` (off/on), and ``(0x03, 1..255)`` (dim level).
+    """
+    marks = [value for value in context.frame if value > 0]
+    if not (48 <= len(marks) <= 52):
+        return None
+
+    for start in range(len(marks) - 48 + 1):
+        window = marks[start : start + 48]
+        if any(mark < 180 or mark > 2200 for mark in window):
+            continue
+        shorts = [mark for mark in window if mark <= 600]
+        longs = [mark for mark in window if mark > 600]
+        if not shorts or not longs:
+            continue
+        short_mean = sum(shorts) / len(shorts)
+        long_mean = sum(longs) / len(longs)
+        if not (250 <= short_mean <= 550):
+            continue
+        if not (1.8 <= long_mean / short_mean <= 4.5):
+            continue
+
+        win_bits = [1 if mark > 600 else 0 for mark in window]
+        k0 = k1 = k2 = mode = state_val = checksum = 0
+        for idx in range(8):
+            if win_bits[idx]:
+                k0 |= 1 << idx
+            if win_bits[8 + idx]:
+                k1 |= 1 << idx
+            if win_bits[16 + idx]:
+                k2 |= 1 << idx
+            if win_bits[24 + idx]:
+                mode |= 1 << idx
+            if win_bits[32 + idx]:
+                state_val |= 1 << idx
+            if win_bits[40 + idx]:
+                checksum |= 1 << idx
+
+        if (k0 | k1 | k2) == 0:
+            continue
+        valid_mode_state = (
+            (mode == 0x01 and state_val == 0x00)
+            or (mode == 0x02 and state_val in (0x00, 0xFF))
+            or (mode == 0x03 and state_val > 0)
+        )
+        expected = (k0 + k1 + k2 + mode + state_val) & 0xFF
+        if valid_mode_state and checksum == expected:
+            return DecodedFrame(
+                encoding="hamulight_l2446",
+                bits="".join("1" if bit else "0" for bit in win_bits),
+                pulse_length=round(short_mean),
+            )
+    return None
+
+
 def _decode_pwm(context: FrameContext) -> DecodedFrame | None:
     """PWM pair coding (rc-switch style): mark and space share the bit.
 
@@ -433,6 +504,7 @@ def _decode_manchester(context: FrameContext) -> DecodedFrame | None:
 DECODERS: tuple[tuple[str, Callable[[FrameContext], DecodedFrame | None]], ...] = (
     ("space_distance", _decode_space_distance),
     ("mark_width", _decode_mark_width),
+    ("hamulight_l2446", _decode_hamulight_l2446),
     ("pwm", _decode_pwm),
     ("manchester", _decode_manchester),
 )

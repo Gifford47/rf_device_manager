@@ -5,6 +5,31 @@ All notable changes to RF Device Manager. Versions follow the `version` in
 
 ## Unreleased
 
+### Added
+
+- **Multi-step command sequences & `preserve_raw`**: optional `steps`
+  (`data`, `repeat`, `delay_after_ms`, `preserve_raw`) on stored commands allow
+  exact raw burst sequences (e.g. wake-up burst + carrier-off gap or idempotent
+  multi-command off sequences) without `IDLE_TRIM_US` trimming.
+- **Shared transceiver TX lock** (`hass.data["radio_frequency_tx_locks"]`):
+  concurrent sends on the same physical RF transceiver device are serialized
+  across the entire multi-step sequence.
+- **Absolute light brightness levels**: `light` codes support
+  `brightness_mode: "levels"` (`brightness_level:<1..255>` slots) to jump
+  directly to a brightness level without flashing `on` or stepping up/down.
+- **Hamulight Apex L2446 decoder** (`hamulight_l2446`): 48-bit LSB-first
+  checksum-validated decoder and frame selection preferring full data frames
+  over short inter-burst preamble fragments.
+- **Built-in device presets** (*Add device from preset* in device options):
+  one-click setup for **Hamulight Apex L2446** (light with 10 dim levels + 63 ms
+  wake-up gap + 16-burst pairing button) and **HG Power SX100M / SX150M / SX200M**
+  reversible fans (3 speeds, direction, `remember_speed`, and 2-step idempotent
+  off sequence).
+- **ESPHome multi-modulation CC1101 package & example**:
+  `esphome/cc1101-rf-proxy.yaml` and `esphome/cc1101-control.example.yaml`
+  exposing both ASK/OOK and 2-FSK (25 kHz) `ir_rf_proxy` transmitters with
+  dynamic frequency switching and on-demand 30 s RX sniffer.
+
 ### Fixed
 
 - **Toggle-only power buttons** (switch/light with an *On* but no *Off*
