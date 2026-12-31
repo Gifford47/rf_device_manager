@@ -377,9 +377,11 @@ def dominant_frame(frames: list[list[int]]) -> list[int]:
     if len(frames) == 1:
         return frames[0]
 
-    length_counts = Counter(len(frame) for frame in frames)
+    data_frames = [frame for frame in frames if len(frame) >= MIN_SIGNAL_PULSES]
+    pool = data_frames or frames
+    length_counts = Counter(len(frame) for frame in pool)
     best_length = max(length_counts, key=lambda length: (length_counts[length], length))
-    candidates = [frame for frame in frames if len(frame) == best_length]
+    candidates = [frame for frame in pool if len(frame) == best_length]
     candidates.sort(key=lambda frame: sum(abs(value) for value in frame))
     return candidates[len(candidates) // 2]
 

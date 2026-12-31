@@ -22,6 +22,7 @@ from .models import (
     CapturedSignal,
     RFCode,
     SLOT_BRIGHTNESS_DOWN,
+    SLOT_BRIGHTNESS_LEVEL_PREFIX,
     SLOT_BRIGHTNESS_UP,
     SLOT_OFF,
     SLOT_ON,
@@ -60,11 +61,34 @@ class RFLight(RFCodeEntity, LightEntity):
             self._attr_supported_color_modes = {ColorMode.ONOFF}
 
     @staticmethod
-    def _has_brightness_commands(code: RFCode) -> bool:
+    def _brightness_level_slots(code: RFCode) -> list[tuple[int, str]]:
+        """Return configured absolute brightness slots as sorted ``(level, slot)``."""
+        found: list[tuple[int, str]] = []
+        for slot in code.commands:
+            if not slot.startswith(SLOT_BRIGHTNESS_LEVEL_PREFIX):
+                continue
+            raw = slot[len(SLOT_BRIGHTNESS_LEVEL_PREFIX) :]
+            try:
+                level = int(raw)
+            except ValueError:
+                continue
+            if 1 <= level <= 255:
+                found.append((level, slot))
+        return sorted(found)
+
+    @staticmethod
+    def _has_relative_brightness(code: RFCode) -> bool:
         """Return whether up and down brightness commands are configured."""
         return (
             SLOT_BRIGHTNESS_UP in code.commands
             and SLOT_BRIGHTNESS_DOWN in code.commands
+        )
+
+    @classmethod
+    def _has_brightness_commands(cls, code: RFCode) -> bool:
+        """Return whether relative or absolute brightness commands are configured."""
+        return cls._has_relative_brightness(code) or bool(
+            cls._brightness_level_slots(code)
         )
 
     async def async_added_to_hass(self) -> None:
@@ -94,7 +118,27 @@ class RFLight(RFCodeEntity, LightEntity):
         self._attr_brightness = target
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Turn the light on, optionally stepping to a brightness."""
+        """Turn the light on, optionally setting absolute or stepped brightness."""
+        code = self.code
+        level_slots = self._brightness_level_slots(code) if code is not None else []
+        if code is not None and level_slots:
+            requested = kwargs.get(ATTR_BRIGHTNESS)
+            if requested is None:
+                requested = self._attr_brightness or 255
+            requested_int = int(requested)
+            if requested_int <= 0:
+                await self.async_turn_off()
+                return
+            targets: dict[int, str] = {lvl: slot for lvl, slot in level_slots}
+            if SLOT_ON in code.commands and 255 not in targets:
+                targets[255] = SLOT_ON
+            target = min(targets, key=lambda val: abs(requested_int - val))
+            self._attr_is_on = True
+            self._attr_brightness = target
+            self.async_write_ha_state()  # optimistic state first for instant UI
+            await self._async_send_slot(targets[target])
+            return
+
         was_on = self._attr_is_on
         self._attr_is_on = True
         self.async_write_ha_state()  # optimistic state first for instant UI
@@ -102,8 +146,8 @@ class RFLight(RFCodeEntity, LightEntity):
             await self._async_send_slot(SLOT_ON)
         if (
             (brightness := kwargs.get(ATTR_BRIGHTNESS)) is not None
-            and self.code is not None
-            and self._has_brightness_commands(self.code)
+            and code is not None
+            and self._has_relative_brightness(code)
         ):
             await self._async_step_brightness(int(brightness))
             self.async_write_ha_state()
@@ -123,11 +167,22 @@ class RFLight(RFCodeEntity, LightEntity):
         """Reflect an external remote press in the light state."""
         if slot == SLOT_ON:
             # A toggle-only power button flips the light on every press.
-            self._attr_is_on = (
-                not self._attr_is_on if self._on_toggles_power() else True
-            )
+            if self._on_toggles_power():
+                self._attr_is_on = not self._attr_is_on
+            else:
+                self._attr_is_on = True
+                if self.code is not None and self._brightness_level_slots(self.code):
+                    self._attr_brightness = 255
         elif slot == SLOT_OFF:
             self._attr_is_on = False
+        elif slot.startswith(SLOT_BRIGHTNESS_LEVEL_PREFIX):
+            raw = slot[len(SLOT_BRIGHTNESS_LEVEL_PREFIX) :]
+            try:
+                level = int(raw)
+            except ValueError:
+                return
+            self._attr_is_on = True
+            self._attr_brightness = level
         else:
             return
         self.async_write_ha_state()

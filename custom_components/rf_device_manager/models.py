@@ -22,6 +22,12 @@ from typing import Any
 from uuid import uuid4
 
 from .const import (
+    BRIGHTNESS_MODE_LEVELS,
+    BRIGHTNESS_MODE_NONE,
+    BRIGHTNESS_MODE_RELATIVE,
+    CONF_BRIGHTNESS_LEVELS,
+    CONF_BRIGHTNESS_MODE,
+    CONF_BRIGHTNESS_STEPS,
     CONF_HAS_BRIGHTNESS,
     CONF_HAS_DIRECTION,
     CONF_HAS_OFF,
@@ -58,6 +64,7 @@ SLOT_STOP = "stop"
 SLOT_PRESS = "press"
 SLOT_BRIGHTNESS_UP = "brightness_up"
 SLOT_BRIGHTNESS_DOWN = "brightness_down"
+SLOT_BRIGHTNESS_LEVEL_PREFIX = "brightness_level:"
 SLOT_OSCILLATE = "oscillate"
 SLOT_DIRECTION_FORWARD = "direction_forward"
 SLOT_DIRECTION_REVERSE = "direction_reverse"
@@ -98,7 +105,30 @@ def slot_label(slot: str, language: str = "en") -> str:
     if slot.startswith(SLOT_VALUE_PREFIX):
         value = slot[len(SLOT_VALUE_PREFIX) :]
         return f"Wert {value}" if lang == "de" else f"Value {value}"
+    if slot.startswith(SLOT_BRIGHTNESS_LEVEL_PREFIX):
+        raw = slot[len(SLOT_BRIGHTNESS_LEVEL_PREFIX) :]
+        try:
+            level = int(raw)
+        except ValueError:
+            return f"Helligkeit {raw}" if lang == "de" else f"Brightness {raw}"
+        pct = max(1, min(100, round(level * 100 / 255)))
+        return (
+            f"Helligkeit {pct} % ({raw})"
+            if lang == "de"
+            else f"Brightness {pct}% ({raw})"
+        )
     return slot
+
+
+def resolve_brightness_mode(settings: dict[str, Any]) -> str:
+    """Return the effective light brightness mode from code settings."""
+    if CONF_BRIGHTNESS_MODE in settings:
+        return str(settings[CONF_BRIGHTNESS_MODE])
+    return (
+        BRIGHTNESS_MODE_RELATIVE
+        if settings.get(CONF_HAS_BRIGHTNESS, False)
+        else BRIGHTNESS_MODE_NONE
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,9 +168,32 @@ def build_slots(entity_type: str, settings: dict[str, Any]) -> list[SlotSpec]:
         slots = [SlotSpec(SLOT_ON)]
         if settings.get(CONF_HAS_OFF, True):
             slots.append(SlotSpec(SLOT_OFF))
-        if settings.get(CONF_HAS_BRIGHTNESS, False):
+        mode = resolve_brightness_mode(settings)
+        if mode == BRIGHTNESS_MODE_RELATIVE:
             slots.append(SlotSpec(SLOT_BRIGHTNESS_UP))
             slots.append(SlotSpec(SLOT_BRIGHTNESS_DOWN))
+        elif mode == BRIGHTNESS_MODE_LEVELS:
+            raw_levels = settings.get(CONF_BRIGHTNESS_LEVELS)
+            if isinstance(raw_levels, list) and raw_levels:
+                levels = sorted(
+                    {
+                        int(value)
+                        for value in raw_levels
+                        if 1 <= int(value) <= 254
+                    }
+                )
+            else:
+                count = max(2, int(settings.get(CONF_BRIGHTNESS_STEPS, 4)))
+                levels = sorted(
+                    {
+                        max(1, min(254, round(255 * idx / count)))
+                        for idx in range(1, count)
+                    }
+                )
+            slots.extend(
+                SlotSpec(f"{SLOT_BRIGHTNESS_LEVEL_PREFIX}{lvl}")
+                for lvl in levels
+            )
         return slots
 
     if entity_type == ENTITY_TYPE_FAN:
@@ -196,6 +249,37 @@ def build_slots(entity_type: str, settings: dict[str, Any]) -> list[SlotSpec]:
 
 
 @dataclass(slots=True)
+class RFCommandStep:
+    """One transmission step in a multi-step RF command sequence."""
+
+    data: list[int] = field(default_factory=list)
+    repeat: int = 0
+    delay_after_ms: int = 0
+    preserve_raw: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize for storage."""
+        payload: dict[str, Any] = {
+            "data": list(self.data),
+            "repeat": self.repeat,
+            "delay_after_ms": self.delay_after_ms,
+        }
+        if self.preserve_raw:
+            payload["preserve_raw"] = True
+        return payload
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> RFCommandStep:
+        """Deserialize from storage, tolerating missing keys."""
+        return cls(
+            data=[int(value) for value in data.get("data", [])],
+            repeat=int(data.get("repeat", 0)),
+            delay_after_ms=int(data.get("delay_after_ms", 0)),
+            preserve_raw=bool(data.get("preserve_raw", False)),
+        )
+
+
+@dataclass(slots=True)
 class RFCommandData:
     """A single transmittable/matchable RF command.
 
@@ -214,10 +298,12 @@ class RFCommandData:
     source: str = "manual"
     fingerprint: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    preserve_raw: bool = False
+    steps: list[RFCommandStep] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize for storage."""
-        return {
+        payload: dict[str, Any] = {
             "protocol": self.protocol,
             "frequency": self.frequency,
             "data": list(self.data),
@@ -228,6 +314,11 @@ class RFCommandData:
             "fingerprint": self.fingerprint,
             "extra": dict(self.extra),
         }
+        if self.preserve_raw:
+            payload["preserve_raw"] = True
+        if self.steps:
+            payload["steps"] = [step.to_dict() for step in self.steps]
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> RFCommandData:
@@ -242,6 +333,12 @@ class RFCommandData:
             source=data.get("source", "manual"),
             fingerprint=data.get("fingerprint"),
             extra=dict(data.get("extra", {})),
+            preserve_raw=bool(data.get("preserve_raw", False)),
+            steps=[
+                RFCommandStep.from_dict(item)
+                for item in data.get("steps", [])
+                if isinstance(item, dict)
+            ],
         )
 
     def redecode(self) -> bool:
@@ -299,6 +396,8 @@ class RFCommandData:
             parts.append(self.code)
         else:
             parts.append(f"{len(self.data)} pulses")
+        if len(self.steps) > 1:
+            parts.append(f"{len(self.steps)} steps")
         return " · ".join(parts)
 
 

@@ -51,6 +51,11 @@ from homeassistant.helpers.selector import (
 
 from . import rf_analysis
 from .const import (
+    BRIGHTNESS_MODE_LEVELS,
+    BRIGHTNESS_MODE_NONE,
+    BRIGHTNESS_MODE_RELATIVE,
+    CONF_BRIGHTNESS_LEVELS,
+    CONF_BRIGHTNESS_MODE,
     CONF_BRIGHTNESS_STEPS,
     CONF_BUTTON_NAMES,
     CONF_DEFAULT_REPEAT,
@@ -74,6 +79,11 @@ from .const import (
     CONF_NUMBER_MODE,
     CONF_OFF_DELAY,
     CONF_OPTIONS,
+    CONF_PRESET,
+    CONF_PRESET_KEY,
+    CONF_PRESET_MODEL,
+    CONF_PRESET_PULSE_LENGTH,
+    CONF_PRESET_REPEATS,
     CONF_PULSE_LENGTH,
     CONF_RC_PROTOCOL,
     CONF_ROTATION_RESET,
@@ -98,6 +108,9 @@ from .const import (
     ENTITY_TYPES,
     FREQUENCY_PRESET_CUSTOM,
     FREQUENCY_PRESETS,
+    PRESET_HAMULIGHT_L2446,
+    PRESET_HGPOWER_FAN,
+    PRESETS,
     PROTOCOL_B0,
     PROTOCOL_BINARY,
     PROTOCOL_PRONTO,
@@ -114,6 +127,15 @@ from .models import (
     build_slots,
     parse_csv,
     slot_label,
+)
+from .presets import (
+    HGPOWER_DEFAULT_PULSE_US,
+    HGPOWER_DEFAULT_REPEATS,
+    HGPOWER_MODELS,
+    build_hamulight_codes,
+    build_hgpower_codes,
+    parse_hamulight_key,
+    parse_hgpower_prefix,
 )
 from .rf_manager import async_list_transmitters, async_validate_transmitter
 
@@ -670,10 +692,159 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Show the management menu."""
         await async_get_or_create_domain_data(self.hass)
-        menu = ["device_settings", "add_buttons", "add_code"]
+        menu = ["device_settings", "add_preset", "add_buttons", "add_code"]
         if self._codes():
             menu.append("manage_codes")
         return self.async_show_menu(step_id="init", menu_options=menu)
+
+    # ------------------------------------------------------------------
+    # Device presets (protocol templates)
+    # ------------------------------------------------------------------
+
+    async def async_step_add_preset(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose a built-in device preset to create preconfigured entities."""
+        if user_input is not None:
+            preset = user_input[CONF_PRESET]
+            if preset == PRESET_HAMULIGHT_L2446:
+                return await self.async_step_preset_hamulight()
+            if preset == PRESET_HGPOWER_FAN:
+                return await self.async_step_preset_hgpower()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PRESET, default=PRESET_HAMULIGHT_L2446): SelectSelector(
+                    SelectSelectorConfig(
+                        options=PRESETS,
+                        mode=SelectSelectorMode.DROPDOWN,
+                        translation_key="preset",
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="add_preset", data_schema=schema)
+
+    async def async_step_preset_hamulight(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Create a Hamulight Apex L2446 light and pairing button from its key."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input.get(CONF_NAME, "").strip()
+            rf_key = user_input.get(CONF_PRESET_KEY, "").strip()
+            if not name:
+                errors[CONF_NAME] = "name_required"
+            try:
+                parse_hamulight_key(rf_key)
+            except ValueError:
+                errors[CONF_PRESET_KEY] = "invalid_hamulight_key"
+
+            if not errors:
+                device = self._device()
+                codes = build_hamulight_codes(
+                    device.id,
+                    name,
+                    rf_key,
+                    frequency=device.frequency,
+                    language=self._language,
+                )
+                device_manager = get_domain_data(self.hass).device_manager
+                for code in codes:
+                    device_manager.async_add_code(code)
+                return self._finish()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME): TextSelector(),
+                vol.Required(CONF_PRESET_KEY): TextSelector(),
+            }
+        )
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(
+            step_id="preset_hamulight",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"device_name": self._device().name},
+        )
+
+    async def async_step_preset_hgpower(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Create an HG Power SX100M / SX150M / SX200M fan from its prefix."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            name = user_input.get(CONF_NAME, "").strip()
+            prefix_raw = user_input.get(CONF_PRESET_KEY, "").strip()
+            if not name:
+                errors[CONF_NAME] = "name_required"
+            try:
+                parse_hgpower_prefix(prefix_raw)
+            except ValueError:
+                errors[CONF_PRESET_KEY] = "invalid_hgpower_prefix"
+
+            if not errors:
+                device = self._device()
+                model = str(user_input.get(CONF_PRESET_MODEL, "SX150M"))
+                pulse_length = int(
+                    user_input.get(CONF_PRESET_PULSE_LENGTH, HGPOWER_DEFAULT_PULSE_US)
+                )
+                repeats = int(
+                    user_input.get(CONF_PRESET_REPEATS, HGPOWER_DEFAULT_REPEATS)
+                )
+                codes = build_hgpower_codes(
+                    device.id,
+                    name,
+                    prefix_raw,
+                    frequency=device.frequency,
+                    pulse_length=pulse_length,
+                    repeats=repeats,
+                    model=model,
+                )
+                device_manager = get_domain_data(self.hass).device_manager
+                for code in codes:
+                    device_manager.async_add_code(code)
+                return self._finish()
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME): TextSelector(),
+                vol.Required(CONF_PRESET_MODEL, default="SX150M"): SelectSelector(
+                    SelectSelectorConfig(
+                        options=list(HGPOWER_MODELS),
+                        mode=SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(CONF_PRESET_KEY): TextSelector(),
+                vol.Required(
+                    CONF_PRESET_PULSE_LENGTH, default=HGPOWER_DEFAULT_PULSE_US
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=100,
+                        max=1000,
+                        step=1,
+                        unit_of_measurement="µs",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_PRESET_REPEATS, default=HGPOWER_DEFAULT_REPEATS
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1, max=20, step=1, mode=NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        )
+        if user_input is not None:
+            schema = self.add_suggested_values_to_schema(schema, user_input)
+        return self.async_show_form(
+            step_id="preset_hgpower",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"device_name": self._device().name},
+        )
 
     async def async_step_device_settings(
         self, user_input: dict[str, Any] | None = None
@@ -918,12 +1089,25 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
         if entity_type == ENTITY_TYPE_LIGHT:
             return {
                 vol.Required(CONF_HAS_OFF, default=True): BooleanSelector(),
-                vol.Required(CONF_HAS_BRIGHTNESS, default=False): BooleanSelector(),
+                vol.Required(
+                    CONF_BRIGHTNESS_MODE, default=BRIGHTNESS_MODE_NONE
+                ): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            BRIGHTNESS_MODE_NONE,
+                            BRIGHTNESS_MODE_RELATIVE,
+                            BRIGHTNESS_MODE_LEVELS,
+                        ],
+                        mode=SelectSelectorMode.DROPDOWN,
+                        translation_key="brightness_mode",
+                    )
+                ),
                 vol.Required(CONF_BRIGHTNESS_STEPS, default=10): NumberSelector(
                     NumberSelectorConfig(
                         min=2, max=50, step=1, mode=NumberSelectorMode.BOX
                     )
                 ),
+                vol.Optional(CONF_BRIGHTNESS_LEVELS): TextSelector(),
             }
         if entity_type == ENTITY_TYPE_FAN:
             return {
@@ -991,7 +1175,27 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         settings = dict(user_input)
 
-        if entity_type == ENTITY_TYPE_SELECT:
+        if entity_type == ENTITY_TYPE_LIGHT:
+            mode = str(user_input.get(CONF_BRIGHTNESS_MODE, BRIGHTNESS_MODE_NONE))
+            settings[CONF_BRIGHTNESS_MODE] = mode
+            settings[CONF_HAS_BRIGHTNESS] = mode != BRIGHTNESS_MODE_NONE
+            raw_levels_text = str(user_input.get(CONF_BRIGHTNESS_LEVELS) or "").strip()
+            if raw_levels_text:
+                items = parse_csv(raw_levels_text)
+                try:
+                    parsed_levels = sorted({int(item) for item in items})
+                except ValueError:
+                    errors[CONF_BRIGHTNESS_LEVELS] = "invalid_brightness_levels"
+                else:
+                    if not parsed_levels or any(
+                        lvl < 1 or lvl > 254 for lvl in parsed_levels
+                    ):
+                        errors[CONF_BRIGHTNESS_LEVELS] = "invalid_brightness_levels"
+                    else:
+                        settings[CONF_BRIGHTNESS_LEVELS] = parsed_levels
+            else:
+                settings.pop(CONF_BRIGHTNESS_LEVELS, None)
+        elif entity_type == ENTITY_TYPE_SELECT:
             options = parse_csv(user_input.get(CONF_OPTIONS, ""))
             if not options or len(set(options)) != len(options):
                 errors[CONF_OPTIONS] = "invalid_options"
@@ -1707,6 +1911,18 @@ class RFDeviceManagerOptionsFlow(OptionsFlow):
                     lines.append(
                         f"**Timings:** `{rf_analysis.preview_timings(command.data)}`"
                     )
+                    if command.steps:
+                        delays = ", ".join(
+                            f"{step.delay_after_ms} ms" for step in command.steps
+                        )
+                        if german:
+                            lines.append(
+                                f"**Sequenz:** {len(command.steps)} Schritte ({delays})"
+                            )
+                        else:
+                            lines.append(
+                                f"**Sequence:** {len(command.steps)} steps ({delays})"
+                            )
                 blocks.append("\n\n".join(lines))
             body = "\n\n".join(blocks)
         else:

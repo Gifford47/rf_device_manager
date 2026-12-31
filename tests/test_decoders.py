@@ -758,6 +758,81 @@ check(
 )
 
 
+# ---------------------------------------------------------------------------
+# 13. Hamulight Apex L2446 (48-bit LSB-first with checksum).
+# ---------------------------------------------------------------------------
+
+
+def _hamulight_frame(
+    key_bytes: tuple[int, int, int],
+    mode: int,
+    state_val: int,
+    *,
+    bursts: int = 1,
+    base_us: int = 415,
+    corrupt_checksum: bool = False,
+) -> list[int]:
+    k0, k1, k2 = key_bytes
+    checksum = (k0 + k1 + k2 + mode + state_val) & 0xFF
+    if corrupt_checksum:
+        checksum ^= 0x01
+    timings: list[int] = [-28 * base_us, 1 * base_us, -32 * base_us]
+    for rep in range(bursts):
+        for byte_val in (k0, k1, k2, mode, state_val, checksum):
+            for bit_idx in range(8):
+                if (byte_val >> bit_idx) & 1:
+                    timings.extend([3 * base_us, -1 * base_us])
+                else:
+                    timings.extend([1 * base_us, -3 * base_us])
+        if rep < bursts - 1:
+            timings.extend([2 * base_us, -6 * base_us, 1 * base_us, -32 * base_us])
+        else:
+            timings.extend([2 * base_us, -79 * base_us])
+    return timings
+
+
+hl_key = (0x27, 0x6B, 0x9C)
+for label, mode, state_val, bursts in [
+    ("ON (6 bursts)", 0x02, 0xFF, 6),
+    ("OFF (6 bursts)", 0x02, 0x00, 6),
+    ("D1 dim (6 bursts)", 0x03, 3, 6),
+    ("Pairing (16 bursts)", 0x01, 0x00, 16),
+    ("Wake-up (1 burst)", 0x03, 3, 1),
+]:
+    decoded = rf_analysis.analyze(_hamulight_frame(hl_key, mode, state_val, bursts=bursts))
+    check(
+        decoded.get("encoding") == "hamulight_l2446",
+        f"Hamulight {label}: expected hamulight_l2446, got {decoded.get('encoding')}",
+    )
+    check(
+        decoded.get("bit_count") == 48,
+        f"Hamulight {label}: expected 48 bits, got {decoded.get('bit_count')}",
+    )
+
+# Wake-up and main bursts for the same dim level must share the same fingerprint.
+hl_wakeup_fp = rf_analysis.analyze(_hamulight_frame(hl_key, 0x03, 3, bursts=1)).get("fingerprint")
+hl_main_fp = rf_analysis.analyze(_hamulight_frame(hl_key, 0x03, 3, bursts=6)).get("fingerprint")
+check(
+    hl_wakeup_fp is not None and hl_wakeup_fp == hl_main_fp,
+    f"Hamulight dim wake-up/main fingerprint mismatch: {hl_wakeup_fp} vs {hl_main_fp}",
+)
+
+# Corrupted checksum must NOT decode as hamulight_l2446.
+hl_bad = rf_analysis.analyze(
+    _hamulight_frame(hl_key, 0x02, 0xFF, bursts=6, corrupt_checksum=True)
+)
+check(
+    hl_bad.get("encoding") != "hamulight_l2446",
+    "Hamulight corrupted checksum must be rejected",
+)
+
+# Existing non-Hamulight noise must never decode as hamulight_l2446.
+check(
+    rf_analysis.analyze(NOISE).get("encoding") != "hamulight_l2446",
+    "NOISE must not decode as hamulight_l2446",
+)
+
+
 if failures:
     print("\nFAILURES:")
     print("\n".join(failures))

@@ -74,6 +74,7 @@
         "description": "Manage settings and RF codes of this device.",
         "menu_options": {
           "device_settings": "Device settings",
+          "add_preset": "Add device from preset",
           "add_buttons": "Add buttons (learn several at once)",
           "add_code": "Add new RF code",
           "manage_codes": "Manage RF codes"
@@ -106,6 +107,38 @@
           "repeat": "Repeats (overrides device default)"
         }
       },
+      "add_preset": {
+        "title": "Add device from preset",
+        "description": "Select a built-in protocol template to generate all commands (including multi-step sequences) automatically.",
+        "data": {
+          "preset": "Preset"
+        }
+      },
+      "preset_hamulight": {
+        "title": "Hamulight Apex L2446",
+        "description": "Creates a dimmable light (10 steps with 63 ms wake-up gap) and a 16-burst pairing button on **{device_name}**.",
+        "data": {
+          "name": "Light name",
+          "preset_key": "24-bit RF key"
+        },
+        "data_description": {
+          "preset_key": "24 comma-separated bits (e.g. 1,1,1,…) or 6 hex characters LSB-first (e.g. A1B2C3)."
+        }
+      },
+      "preset_hgpower": {
+        "title": "HG Power fan",
+        "description": "Creates an SX100M / SX150M / SX200M reversible fan (3 speeds, exhaust/intake, idempotent off sequence) on **{device_name}**.",
+        "data": {
+          "name": "Fan name",
+          "preset_model": "Model",
+          "preset_key": "20-bit prefix",
+          "preset_pulse_length": "Pulse length (µs)",
+          "preset_repeats": "Frame repeats"
+        },
+        "data_description": {
+          "preset_key": "20 binary digits, a full 24-bit binary code, or 6 hex characters (the first 20 bits are used)."
+        }
+      },
       "add_buttons": {
         "title": "Add buttons",
         "description": "One button name per line (or comma separated). Each becomes a stateless button entity on **{device_name}**.\n\nAfter you submit, the wizard listens for each button in turn: press it on the real remote, check the result, save, and the next one starts listening. Buttons are saved as you go.",
@@ -124,7 +157,9 @@
         "data": {
           "has_off": "Separate off command",
           "has_brightness": "Brightness commands (brighter/dimmer)",
+          "brightness_mode": "Brightness mode",
           "brightness_steps": "Brightness steps",
+          "brightness_levels": "Absolute brightness levels (comma separated, 1–254)",
           "speed_count": "Number of speeds",
           "has_oscillate": "Oscillation command",
           "has_direction": "Direction commands",
@@ -135,6 +170,10 @@
           "mode": "Display mode",
           "off_delay": "Auto-off delay (seconds)",
           "device_class": "Device class"
+        },
+        "data_description": {
+          "brightness_mode": "Choose “Relative” for brighter/dimmer buttons or “Absolute levels” when each brightness has its own RF command.",
+          "brightness_levels": "Optional list of brightness values (1–254) for absolute levels. Leave blank to space evenly using “Brightness steps”."
         }
       },
       "slot_menu": {
@@ -317,7 +356,10 @@
       "manual_variant_required": "Add at least one non-empty command variant and remove any empty entries.",
       "invalid_input_format": "Select a supported RF data format.",
       "invalid_button_names": "Enter at least one button name.",
-      "duplicate_button_names": "Button names must be unique on this device (including existing codes)."
+      "duplicate_button_names": "Button names must be unique on this device (including existing codes).",
+      "invalid_hamulight_key": "Enter a valid 24-bit key (24 comma-separated bits or 6 hex characters).",
+      "invalid_hgpower_prefix": "Enter a valid prefix (20 or 24 binary digits, or 6 hex characters).",
+      "invalid_brightness_levels": "Enter comma-separated whole numbers between 1 and 254."
     },
     "abort": {
       "no_codes": "This device has no RF codes yet."
@@ -327,6 +369,19 @@
     "frequency_preset": {
       "options": {
         "custom": "Custom frequency…"
+      }
+    },
+    "preset": {
+      "options": {
+        "hamulight_l2446": "Hamulight Apex L2446 (light + pairing button)",
+        "hgpower_fan": "HG Power SX100M / SX150M / SX200M (reversible fan)"
+      }
+    },
+    "brightness_mode": {
+      "options": {
+        "none": "No brightness control",
+        "relative": "Relative (brighter / dimmer buttons)",
+        "levels": "Absolute levels (one command per level)"
       }
     },
     "entity_type": {

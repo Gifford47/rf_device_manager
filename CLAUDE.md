@@ -19,16 +19,17 @@ entirely from the UI: learn, receive, edit, test, send RF codes — no YAML.
   *receiver* entities (as of 2026.7). Fallback: HA bus event
   `esphome.rf_code_received`.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) (German) for the module map and data
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the module map and data
 model, [README.md](README.md) for user-facing docs and
 [CHANGELOG.md](CHANGELOG.md) for release and upgrade notes.
 
 ## 2. Golden rules / invariants
 
-1. **Pure-Python core.** `decoders.py`, `rf_analysis.py` and
-   `command_rotation.py` use the stdlib only (no `homeassistant` /
+1. **Pure-Python core.** `decoders.py`, `rf_analysis.py`,
+   `command_rotation.py` and `presets.py` use the stdlib only (no `homeassistant` /
    `aioesphomeapi` imports). This is what makes `tests/test_decoders.py`,
-   `tests/test_models.py` and `tests/test_rotation.py` runnable without HA.
+   `tests/test_models.py`, `tests/test_rotation.py` and `tests/test_presets.py`
+   runnable without HA.
 2. **`aioesphomeapi` is an optional import.** ESPHome is only an
    `after_dependency`. All uses are guarded by `HAS_AIOESPHOMEAPI` in
    `rf_manager.py`. Never import it at module top level elsewhere.
@@ -185,11 +186,12 @@ from a real Sonoff Bridge code, see the B0 test).
 - **`RFManager`** — facade: `hub` (ReceiverHub), `matcher` (CodeMatcher),
   `async_send()`, `async_send_variants()`, `sync_variant()`,
   `new_learn_session()`, rotation helpers.
-- **`async_send()`** — normalizes timings, checks the transmitter isn't
-  `unavailable` (`unknown` is a valid ready state — a transmitter that has never
-  sent reports `unknown`), builds `_StoredCommand` with the command's `repeat`
-  (extra repeats; **0 = send exactly once**; unset/negative → `DEFAULT_REPEAT`
-  = 7 → 8 frames on air), then calls the core helper.
+- **`async_send()`** — serializes sends per physical transceiver device via
+  `hass.data["radio_frequency_tx_locks"]`, supports optional multi-step
+  sequences (`command.steps` with per-step `repeat`, `delay_after_ms`, and
+  `preserve_raw` bypassing `normalize()` / `IDLE_TRIM_US`), checks the
+  transmitter isn't `unavailable` (`unknown` is a valid ready state), builds
+  `_StoredCommand`, then calls the core helper.
 - **`async_send_variants()`** — picks the next variant via `CommandRotation`
   (advanced *before* awaiting so concurrent sends reserve different variants),
   sends, then applies the sibling reset and schedules a rotation save. **A
@@ -366,7 +368,7 @@ pip install homeassistant rf-protocols && python tests/smoke_latest_ha.py
 ### 10.4 Docs and description
 
 18. Update in the same PR: this file (if architecture/invariants change),
-    `ARCHITECTURE.md` (German), `README.md` (user-facing behavior) and
+    `ARCHITECTURE.md`, `README.md` (user-facing behavior) and
     `CHANGELOG.md` (entry under the top "unreleased" heading; anything a user
     must know before updating goes under **Upgrade notes**).
 19. PR description sections: **Summary**, **Why** (issue link), **How**,
